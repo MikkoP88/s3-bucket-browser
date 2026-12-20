@@ -119,4 +119,10 @@ const (
 	MsgDone     = "done"     // transfer finished: Data = *TransferTick (final)
 	MsgError    = "error"    // background failure: Data = string
 	MsgTick     = "tick"     // clock/EMA settle tick
+
+	// Terminal-etiquette messages the toolkit owns (the face never sees
+	// them: the App handles them before onMsg runs).
+	MsgSignal  = "signal"  // SIGHUP/SIGTERM/SIGINT: Data = os.Signal — Run returns *SignalExit
+	MsgSuspend = "suspend" // Ctrl+Z / SIGTSTP (unix): restore the terminal, stop, re-enter on continue
+	MsgResume  = "resume"  // SIGCONT after an external stop: re-enter raw mode and repaint
 )

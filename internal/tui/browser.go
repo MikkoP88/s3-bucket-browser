@@ -20,8 +20,21 @@ import (
 const (
 	toastTTL     = 4 * time.Second
 	xferThrottle = 50 * time.Millisecond
-	statusHints  = " f1 help · f2 rename · f7 mkdir · del delete · u upload · d download · c copy · v paste · : cmd"
+
+	// Layout floor: below this the chrome is not laid out at all — the
+	// face draws one message (and the App draws no menu or modal over
+	// it) instead of a torn grid. S3B_TUI_SIZE below the floor is not
+	// honored (term.sizeOverride).
+	minCols = 40
+	minRows = 8
 )
+
+// statusHintsLine is the status bar's key-hint strip, built from the
+// active glyph set so the ASCII face stays pure ASCII.
+func statusHintsLine() string {
+	return " f1 help " + glSep + " f2 rename " + glSep + " f7 mkdir " + glSep + " del delete " + glSep +
+		" u upload " + glSep + " d download " + glSep + " c copy " + glSep + " v paste " + glSep + " : cmd"
+}
 
 // Browser is the interactive face: a source rail on the left, the
 // current listing on the right, a dim status bar of key hints, a ':'
@@ -163,7 +176,7 @@ func NewBrowser(app *App, store *profile.Store, version string) *Browser {
 	if len(b.sources) > 0 {
 		b.dial(0)
 	} else {
-		b.flash("No sources yet — add one with: s3b source add", false)
+		b.flash("No sources yet "+glDash+" add one with: s3b source add", false)
 	}
 	return b
 }
@@ -179,11 +192,12 @@ func (b *Browser) Close() {
 // ── drawing ───────────────────────────────────────────────────────────────
 
 func (b *Browser) Draw(s *Screen) {
-	w, h := s.Size()
-	if w < 40 || h < 8 {
+	if b.TooSmall() {
 		s.Text(0, 0, "terminal too small", stDanger())
+		s.Text(0, 1, fmt.Sprintf("need at least %dx%d", minCols, minRows), stDim())
 		return
 	}
+	w, h := s.Size()
 	xferH := 0
 	if b.xferOn && len(b.xfer) > 0 {
 		xferH = min(max(len(b.xfer)+3, 5), h/2)
@@ -205,9 +219,9 @@ func (b *Browser) Draw(s *Screen) {
 	b.grid.Focused = !b.pane
 	b.grid.Title = "Objects"
 	if b.loading {
-		b.grid.Title = "Objects · loading" + string(glyphEllipsis)
+		b.grid.Title = "Objects " + glSep + " loading" + glyphEllipsis
 	} else if b.filter != "" {
-		b.grid.Title = "Objects · " + b.filter
+		b.grid.Title = "Objects " + glSep + " " + b.filter
 	}
 	b.grid.Draw(s)
 
@@ -238,6 +252,18 @@ func (b *Browser) Draw(s *Screen) {
 	b.drawStatus(s, w, h)
 }
 
+// TooSmall reports that the screen is below the layout floor: Draw
+// paints the size message only, and the App paints no menu or modal
+// over it (the message must stay legible; keys still reach whatever
+// is open, so Esc always recovers).
+func (b *Browser) TooSmall() bool {
+	if b.app == nil {
+		return false
+	}
+	w, h := b.app.Screen().Size()
+	return w < minCols || h < minRows
+}
+
 func (b *Browser) drawStatus(s *Screen, w, h int) {
 	y := h - 1
 	if b.filtering {
@@ -261,7 +287,7 @@ func (b *Browser) drawStatus(s *Screen, w, h int) {
 		}
 		s.Text(1, y, truncateFits(b.toast, w-StringWidth(count)-2), st)
 	} else {
-		s.Text(0, y, truncateFits(statusHints, w-StringWidth(count)-1), stDim())
+		s.Text(0, y, truncateFits(statusHintsLine(), w-StringWidth(count)-1), stDim())
 	}
 	s.TextRight(w-2, y, count, stDim())
 }
@@ -491,9 +517,9 @@ func (b *Browser) crumb() string {
 	sb.WriteString(src.Name)
 	if b.s3c != nil {
 		if b.bucket == "" {
-			sb.WriteString(" › buckets")
+			sb.WriteString(" " + glCrumb + " buckets")
 		} else {
-			sb.WriteString(" › s3://" + b.bucket)
+			sb.WriteString(" " + glCrumb + " s3://" + b.bucket)
 			if b.prefix != "" {
 				sb.WriteString("/" + strings.TrimSuffix(b.prefix, "/"))
 			}
@@ -677,7 +703,7 @@ func timeOf(e listing.Entry) time.Time {
 
 func (b *Browser) sizeCell(e listing.Entry) string {
 	if e.IsDir {
-		return "—"
+		return glDash
 	}
 	return humanBytes(e.Size)
 }
@@ -960,7 +986,7 @@ func (b *Browser) upload(localPath string) {
 		return
 	}
 	name := path.Base(strings.ReplaceAll(localPath, "\\", "/"))
-	x := &xferRow{Label: "↑ " + name, Totl: st.Size()}
+	x := &xferRow{Label: glUp + " " + name, Totl: st.Size()}
 	b.beginXfer(x)
 	go func() {
 		pr := b.xferProgress(x)
@@ -1001,7 +1027,7 @@ func (b *Browser) promptDownload() {
 func (b *Browser) download(ents []listing.Entry, dir string) {
 	rows := make([]*xferRow, len(ents))
 	for i, e := range ents {
-		rows[i] = &xferRow{Label: "↓ " + e.Name, Totl: e.Size}
+		rows[i] = &xferRow{Label: glDown + " " + e.Name, Totl: e.Size}
 		b.beginXfer(rows[i])
 	}
 	go func() {
@@ -1079,7 +1105,7 @@ func (b *Browser) copyMarked() {
 	for _, e := range ents {
 		b.clip = append(b.clip, clipEntry{bucket: b.bucket, key: objKey(b.prefix, e.Name), name: e.Name})
 	}
-	b.flash(fmt.Sprintf("copied %d — v pastes into this folder", len(b.clip)), true)
+	b.flash(fmt.Sprintf("copied %d "+glDash+" v pastes into this folder", len(b.clip)), true)
 }
 
 func (b *Browser) pasteInto() {
@@ -1144,7 +1170,7 @@ func (b *Browser) showProperties() {
 
 func (b *Browser) showHelp() {
 	keys := [][2]string{
-		{"Tab", "switch source rail ↔ listing"},
+		{"Tab", "switch source rail " + glSwap + " listing"},
 		{"Enter", "open folder / file properties"},
 		{"Backspace", "parent folder"},
 		{"/", "filter"},
@@ -1158,7 +1184,7 @@ func (b *Browser) showHelp() {
 		{"F8", "transfers panel"},
 		{"Alt+Enter", "properties"},
 		{"F5 / r", "refresh"},
-		{"Ctrl+C ×2 · Ctrl+Q · :q", "quit"},
+		{"Ctrl+C " + glTimes + "2 " + glSep + " Ctrl+Q " + glSep + " :q", "quit"},
 	}
 	d := &Dialog{
 		Title:  "Keys",
@@ -1253,7 +1279,7 @@ func (b *Browser) runCommand(line string) {
 	case "help":
 		b.showHelp()
 	default:
-		b.flash("unknown command: "+fields[0]+" — try :help", false)
+		b.flash("unknown command: "+fields[0]+" "+glDash+" try :help", false)
 	}
 }
 

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"time"
@@ -31,18 +32,55 @@ type App struct {
 
 	dirty  bool
 	frames *frameSink
+
+	// Repaint cap: at most one flush per flushInterval unless the loop
+	// was idle (a frame that arrives too soon rides the timer).
+	lastFlush    time.Time
+	flushTimer   *time.Timer
+	flushPending bool
+
+	// Signal etiquette (watchSignals): the loop's exit reason and the
+	// channels that feed the resume path.
+	exit    *SignalExit
+	sigStop func()
+	//lint:ignore U1000 unix only — suspend() re-notifies it after the stop; the native Windows staticcheck cannot see signals_unix.go
+	sigTstp  chan os.Signal
+	watching bool
 }
 
+// stopSignals ends the OS signal subscriptions (after the loop exits).
+func (a *App) stopSignals() {
+	if a.sigStop != nil {
+		a.sigStop()
+		a.sigStop = nil
+	}
+}
+
+// flushInterval is the repaint cap for a burst of events: the first
+// frame paints at once, further frames coalesce onto the next tick —
+// a 1000-key paste produces a handful of flushes, never a thousand.
+const flushInterval = 16 * time.Millisecond
+
 // NewApp wires the terminal, the screen, and (when asked by env) the
-// frame-capture sink the battery reads.
+// frame-capture sink the battery reads. The glyph set (UTF-8 or ASCII,
+// asciiWanted) and the mouse switch (S3B_TUI_MOUSE=0 disables tracking,
+// for terminals where it steals selection) are seated here, once.
 func NewApp() (*App, error) {
+	setGlyphSet(asciiWanted())
 	term := openTerminal()
 	w, h := term.Size()
 	a := &App{
-		term:   term,
-		screen: NewScreen(w, h, os.Stdout),
-		events: make(chan Event, 256),
-		quit:   make(chan struct{}),
+		term:       term,
+		screen:     NewScreen(w, h, os.Stdout),
+		events:     make(chan Event, 256),
+		quit:       make(chan struct{}),
+		flushTimer: time.NewTimer(time.Hour),
+	}
+	if !a.flushTimer.Stop() {
+		<-a.flushTimer.C
+	}
+	if os.Getenv("S3B_TUI_MOUSE") == "0" {
+		a.screen.mouse = false
 	}
 	if path := os.Getenv("S3B_TUI_FRAMES"); path != "" {
 		sink, err := openFrameSink(path)
@@ -68,11 +106,26 @@ func (a *App) Screen() *Screen { return a.screen }
 // MarkDirty asks for a redraw at the end of the event batch.
 func (a *App) MarkDirty() { a.dirty = true }
 
-// Post delivers an engine-side event from any goroutine.
+// Post delivers an engine-side event from any goroutine (blocks only
+// while the queue is full; unblocks when the loop quits).
 func (a *App) Post(ev Event) {
 	select {
 	case a.events <- ev:
 	case <-a.quit:
+	}
+}
+
+// TryPost delivers a lossy engine nudge from any goroutine without ever
+// blocking: when the queue is full the event is dropped and the call
+// answers false. Progress ticks and "state changed" nudges are lossy by
+// design — the loop refetches a fresh snapshot on the next one that
+// lands, so a dropped nudge never loses a transition (the snapshot law).
+func (a *App) TryPost(ev Event) bool {
+	select {
+	case a.events <- ev:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -103,18 +156,24 @@ func (a *App) CloseMenu()       { a.menu = nil }
 
 // Run enters the alternate screen and pumps events until Quit. Input
 // EOF (the pipe writer closed) also quits — a drained pipe means the
-// driving side is done.
+// driving side is done. A termination signal (SIGHUP from a dropped SSH
+// session, SIGTERM from the supervisor, SIGINT from kill) ends the loop
+// the same way, answered as *SignalExit so the entry point can exit
+// 128+signo after its own teardown; the terminal is restored before Run
+// returns, whatever the reason.
 func (a *App) Run() error {
 	a.screen.Begin()
 	defer func() {
 		a.screen.End()
 		a.term.Close()
+		a.stopSignals()
 		if a.frames != nil {
 			a.frames.Close()
 		}
 	}()
 
 	go a.readInput()
+	a.watchSignals()
 
 	a.resizeRoot()
 	a.dirty = true
@@ -126,6 +185,9 @@ func (a *App) Run() error {
 	for {
 		select {
 		case <-a.quit:
+			if a.exit != nil {
+				return a.exit
+			}
 			return nil
 		case ev := <-a.events:
 			a.handle(ev)
@@ -142,6 +204,12 @@ func (a *App) Run() error {
 			if a.dirty {
 				a.redraw()
 			}
+		case <-a.flushTimer.C:
+			// The capped frame's turn: one paint for everything since.
+			a.flushPending = false
+			if a.dirty {
+				a.paint()
+			}
 		case <-tick.C:
 			if a.term.pollSize() {
 				w, h := a.term.Size()
@@ -156,6 +224,29 @@ func (a *App) Run() error {
 			}
 		}
 	}
+}
+
+// SignalExit is Run's return value when a termination signal ended the
+// session: nil Error text is never printed by the entry (the exit code
+// is the message), Code is the shell convention 128+signo.
+type SignalExit struct{ Signal os.Signal }
+
+func (e *SignalExit) Error() string { return "terminated by " + e.Signal.String() }
+
+// Code is the process exit code for the signal (128 + signo).
+func (e *SignalExit) Code() int { return 128 + signalNumber(e.Signal) }
+
+// ExitCode answers the exit code the entry point should use for err:
+// SignalExit → 128+signo; nil → 0; any other error → 1.
+func ExitCode(err error) int {
+	var se *SignalExit
+	if errors.As(err, &se) {
+		return se.Code()
+	}
+	if err != nil {
+		return 1
+	}
+	return 0
 }
 
 // readInput pumps stdin bytes through the parser into the event queue.
@@ -180,7 +271,9 @@ func (a *App) readInput() {
 	}
 }
 
-// handle routes one event through the chrome chain.
+// handle routes one event through the chrome chain. The toolkit's own
+// messages (signal / suspend / resume) are consumed here and never
+// reach the face's onMsg.
 func (a *App) handle(ev Event) {
 	switch e := ev.(type) {
 	case KeyEvent:
@@ -188,6 +281,9 @@ func (a *App) handle(ev Event) {
 			a.dirty = true
 		}
 	case MouseEvent:
+		if !a.screen.mouse {
+			return // S3B_TUI_MOUSE=0: the face never sees the mouse
+		}
 		if a.handleMouseChain(e) {
 			a.dirty = true
 		}
@@ -203,10 +299,24 @@ func (a *App) handle(ev Event) {
 	case FocusEvent:
 		// focus loss/gain: no-op for now (future: pause redraws)
 	case AppMsg:
-		if a.onMsg != nil {
-			a.onMsg(e)
+		switch e.Kind {
+		case MsgSignal:
+			if sig, ok := e.Data.(os.Signal); ok {
+				a.exit = &SignalExit{Signal: sig}
+			}
+			a.Quit()
+		case MsgSuspend:
+			a.suspend()
+			a.dirty = true
+		case MsgResume:
+			a.resume()
+			a.dirty = true
+		default:
+			if a.onMsg != nil {
+				a.onMsg(e)
+			}
+			a.dirty = true
 		}
-		a.dirty = true
 	}
 }
 
@@ -268,7 +378,8 @@ func (a *App) handleMouseChain(m MouseEvent) bool {
 }
 
 // appKey is the global grammar: Ctrl+C twice quits, Ctrl+Q quits now,
-// Ctrl+L repaints.
+// Ctrl+L repaints, Ctrl+Z suspends (unix: raw mode keeps ISIG off, so
+// the suspend key arrives here and is emulated).
 func (a *App) appKey(k KeyEvent) bool {
 	if k.Key == KeyRune && k.Rune == 'q' && k.Mod == ModCtrl {
 		a.Quit()
@@ -287,8 +398,11 @@ func (a *App) appKey(k KeyEvent) bool {
 		return true
 	}
 	if k.Key == KeyRune && k.Rune == 'l' && k.Mod == ModCtrl {
-		w, h := a.term.Size()
-		a.screen.Resize(w, h) // forces a full repaint
+		a.screen.Invalidate() // forces a full repaint
+		return true
+	}
+	if k.Key == KeyRune && k.Rune == 'z' && k.Mod == ModCtrl && a.canSuspend() {
+		a.suspend()
 		return true
 	}
 	return false
@@ -302,23 +416,57 @@ func (a *App) resizeRoot() {
 	}
 }
 
-// redraw paints root → menu → modal stack over the dimmed backdrop.
+// redraw is the loop's draw request under the repaint cap: a frame that
+// arrives within flushInterval of the last flush is deferred to the
+// flush timer (one paint covers the whole burst); an idle loop paints
+// at once.
 func (a *App) redraw() {
-	a.screen.Clear()
-	if a.root != nil {
-		a.root.Draw(a.screen)
+	if !a.lastFlush.IsZero() && time.Since(a.lastFlush) < flushInterval {
+		a.dirty = true
+		if !a.flushPending {
+			a.flushPending = true
+			a.flushTimer.Reset(flushInterval - time.Since(a.lastFlush))
+		}
+		return
 	}
-	w, h := a.screen.Size()
-	if a.menu != nil {
-		a.menu.Draw(a.screen)
-	}
-	for _, m := range a.modals {
-		a.screen.FillRect(0, 0, w, h, Style{Bg: theme.Overlay})
-		m.Layout(w, h)
-		m.Draw(a.screen)
-	}
+	a.paint()
+}
+
+// paint renders the frame (compose) and flushes the diff.
+func (a *App) paint() {
+	a.compose()
 	a.screen.Flush()
 	a.dirty = false
+	a.lastFlush = time.Now()
+}
+
+// tooSmallReporter is implemented by a root that bails out of layout
+// below a size floor (the face draws one message instead of the
+// chrome).
+type tooSmallReporter interface{ TooSmall() bool }
+
+// compose paints root → menu → modal stack over the dimmed backdrop
+// into the back grid. When the root reports the screen too small, no
+// menu or modal is drawn over its size message (keys still route to
+// whatever is open, so Esc always recovers).
+func (a *App) compose() {
+	s := a.screen
+	s.Clear()
+	if a.root != nil {
+		a.root.Draw(s)
+	}
+	if ts, ok := a.root.(tooSmallReporter); ok && ts.TooSmall() {
+		return
+	}
+	w, h := s.Size()
+	if a.menu != nil {
+		a.menu.Draw(s)
+	}
+	for _, m := range a.modals {
+		s.FillRect(0, 0, w, h, Style{Bg: theme.Overlay})
+		m.Layout(w, h)
+		m.Draw(s)
+	}
 }
 
 // ── frame sink ────────────────────────────────────────────────────────────

@@ -63,6 +63,14 @@ jobs:
       - name: Test
         run: go test -race -tags gtk3 ./...
 
+      # The terminal face's zero-dependency contract at the build level
+      # (internal/tui/nodeps_test.go holds the source level): six static
+      # cross-builds with cgo off, the settings recorded in each binary,
+      # statically linked ELF, and a full boot/quit session inside alpine
+      # and distroless/static — no libc, no shell, no D-Bus.
+      - name: Static TUI check
+        run: S3B_STATIC_SMOKE=1 bash scripts/static-check.sh
+
   build:
     strategy:
       fail-fast: false

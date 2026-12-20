@@ -69,8 +69,10 @@ func (b *Box) Inner() (int, int, int, int) {
 	return b.x + 1, b.y + 1, b.w - 2, b.h - 2
 }
 
-// truncateFits clips s to display width max and appends an ellipsis
-// when clipping happened.
+// truncateFits clips s to display width max and appends the ellipsis
+// marker when clipping happened. The marker's own display width ("…" is
+// one cell, "..." three in ASCII mode) is reserved from the budget so
+// the result never exceeds max.
 func truncateFits(s string, max int) string {
 	if max <= 0 {
 		return ""
@@ -78,20 +80,29 @@ func truncateFits(s string, max int) string {
 	if StringWidth(s) <= max {
 		return s
 	}
-	if max == 1 {
-		return string(glyphEllipsis)
+	ew := StringWidth(glyphEllipsis)
+	if ew >= max {
+		// A budget no larger than the marker: clip the marker by cells.
+		var mb []rune
+		for _, r := range glyphEllipsis {
+			if len(mb) >= max {
+				break
+			}
+			mb = append(mb, r)
+		}
+		return string(mb)
 	}
 	var sb []rune
 	w := 0
 	for _, r := range s {
 		rw := runeWidth(r)
-		if w+rw > max-1 {
+		if w+rw > max-ew {
 			break
 		}
 		sb = append(sb, r)
 		w += rw
 	}
-	return string(sb) + string(glyphEllipsis)
+	return string(sb) + glyphEllipsis
 }
 
 // drawProgress paints a fraction as an eighth-block ramp.

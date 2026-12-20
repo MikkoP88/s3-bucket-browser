@@ -1,5 +1,10 @@
 package tui
 
+import (
+	"os"
+	"strings"
+)
+
 // The design language: modern terminal minimalism in the newest CLI
 // idiom — transparent background (the terminal's own theme shows
 // through), rounded panels with dim slate borders that brighten on
@@ -55,34 +60,105 @@ func stSel() Style    { return Style{Bg: theme.SelBg, Fg: theme.Bright} }
 func stPlain() Style  { return Style{} }
 
 // Source-type badges: a glyph + tone per kind, mirroring the GUI's
-// colored source dots.
+// colored source dots. The tone carries the kind; the glyph is set by
+// the glyph mode (setGlyphSet rebuilds the table).
 type badge struct {
 	Glyph rune
 	Color Color
 }
 
-var typeBadges = map[string]badge{
-	"s3":     {Glyph: '◈', Color: theme.Accent},
-	"local":  {Glyph: '▣', Color: theme.Info},
-	"sftp":   {Glyph: '◈', Color: theme.Warn},
-	"ftp":    {Glyph: '◈', Color: theme.Warn},
-	"webdav": {Glyph: '◈', Color: theme.Info},
-}
+var typeBadges = map[string]badge{}
 
-// Glyph vocabulary (single width — safe in every grid).
-const (
-	glTopLeft     = '╭'
-	glTopRight    = '╮'
-	glBotLeft     = '╰'
-	glBotRight    = '╯'
-	glHoriz       = '─'
-	glVert        = '│'
-	glyphEllipsis = '…'
-	glCheck       = '✓'
-	glCross       = '✗'
-	glDot         = '•'
-	glFolder      = '▸' // closed folder marker
+// Glyph vocabulary (single width — safe in every grid). Every chrome
+// glyph the face draws comes from this table, so a 7-bit terminal gets
+// a pure-ASCII face (setGlyphSet) without a single draw-site branch.
+// Multi-cell entries are strings (the ellipsis is three cells in ASCII).
+var (
+	glTopLeft  = '╭'
+	glTopRight = '╮'
+	glBotLeft  = '╰'
+	glBotRight = '╯'
+	glHoriz    = '─'
+	glVert     = '│'
+	glCheck    = '✓'
+	glCross    = '✗'
+	glDot      = '•' // bullet
+	glFolder   = '▸' // closed folder marker
+	glMark     = '✓' // multi-select mark in the table gutter
+
+	glyphEllipsis = "…" // truncation marker
+	glSep         = "·" // separator inside hint lines
+	glDash        = "—" // em dash inside chrome sentences
+	glCrumb       = "›" // breadcrumb separator
+	glUp          = "↑" // upload marker
+	glDown        = "↓" // download marker
+	glSwap        = "↔" // "switch between" marker in help
+	glTimes       = "×" // "×2" multiplier in hints
+
+	progressRamp = [...]rune{'▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'}
 )
 
-// Progress ramp, eighth-blocks left to right.
-var progressRamp = [...]rune{'▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'}
+// glyphASCII reports whether the ASCII set is active (tests, docs).
+var glyphASCII bool
+
+// setGlyphSet seats one whole glyph vocabulary. UTF-8 is the default;
+// ASCII is chosen for a non-UTF-8 locale or S3B_TUI_ASCII=1 (see
+// asciiWanted). The ramp's last entry doubles as the dim rail under a
+// partial bar, so it must be a visible solid in both sets.
+func setGlyphSet(ascii bool) {
+	glyphASCII = ascii
+	if ascii {
+		glTopLeft, glTopRight, glBotLeft, glBotRight = '+', '+', '+', '+'
+		glHoriz, glVert = '-', '|'
+		glCheck, glCross, glDot, glFolder, glMark = '*', 'x', '*', '>', '*'
+		glyphEllipsis, glSep, glDash = "...", "|", "-"
+		glCrumb, glUp, glDown, glSwap, glTimes = ">", "^", "v", "<>", "x"
+		progressRamp = [...]rune{'.', ':', '-', '=', '+', '*', '%', '#'}
+		typeBadges = map[string]badge{
+			"s3":     {Glyph: '*', Color: theme.Accent},
+			"local":  {Glyph: '#', Color: theme.Info},
+			"sftp":   {Glyph: '@', Color: theme.Warn},
+			"ftp":    {Glyph: '@', Color: theme.Warn},
+			"webdav": {Glyph: '@', Color: theme.Info},
+		}
+		return
+	}
+	glTopLeft, glTopRight, glBotLeft, glBotRight = '╭', '╮', '╰', '╯'
+	glHoriz, glVert = '─', '│'
+	glCheck, glCross, glDot, glFolder, glMark = '✓', '✗', '•', '▸', '✓'
+	glyphEllipsis, glSep, glDash = "…", "·", "—"
+	glCrumb, glUp, glDown, glSwap, glTimes = "›", "↑", "↓", "↔", "×"
+	progressRamp = [...]rune{'▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'}
+	typeBadges = map[string]badge{
+		"s3":     {Glyph: '◈', Color: theme.Accent},
+		"local":  {Glyph: '▣', Color: theme.Info},
+		"sftp":   {Glyph: '◈', Color: theme.Warn},
+		"ftp":    {Glyph: '◈', Color: theme.Warn},
+		"webdav": {Glyph: '◈', Color: theme.Info},
+	}
+}
+
+func init() { setGlyphSet(false) }
+
+// asciiWanted decides the glyph mode: S3B_TUI_ASCII=1 and S3B_TUI_UTF8=1
+// are the explicit overrides; otherwise a non-UTF-8 locale (LC_ALL /
+// LC_CTYPE / LANG — the first one set — naming C, POSIX or any codeset
+// other than UTF-8) means a 7-bit terminal. No locale at all (a bare
+// container, a Windows console) keeps UTF-8: Go writes UTF-8 bytes and
+// the terminal, not the locale, decides what it can show.
+func asciiWanted() bool {
+	if os.Getenv("S3B_TUI_ASCII") == "1" {
+		return true
+	}
+	if os.Getenv("S3B_TUI_UTF8") == "1" {
+		return false
+	}
+	for _, name := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		v := os.Getenv(name)
+		if v == "" {
+			continue
+		}
+		return !strings.Contains(strings.ToUpper(v), "UTF-8") && !strings.Contains(strings.ToUpper(v), "UTF8")
+	}
+	return false
+}

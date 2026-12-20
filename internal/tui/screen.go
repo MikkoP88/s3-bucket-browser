@@ -28,6 +28,11 @@ type Screen struct {
 	depth colorDepth
 	out   *bufio.Writer
 
+	// mouse: SGR-1006 tracking is announced in Begin and mouse reports
+	// reach the face (NewApp turns it off for S3B_TUI_MOUSE=0 — terminals
+	// where tracking steals text selection).
+	mouse bool
+
 	// last cursor position the renderer moved to (1-based terminal coords)
 	lastX, lastY int
 
@@ -40,7 +45,7 @@ type Screen struct {
 
 // NewScreen builds a screen of the given size writing to w.
 func NewScreen(w, h int, out io.Writer) *Screen {
-	s := &Screen{w: w, h: h, depth: detectColorDepth(), out: bufio.NewWriterSize(out, 64*1024)}
+	s := &Screen{w: w, h: h, depth: detectColorDepth(), out: bufio.NewWriterSize(out, 64*1024), mouse: true}
 	s.cells = make([]Cell, w*h)
 	s.back = make([]Cell, w*h)
 	s.clearBack()
@@ -72,6 +77,17 @@ func (s *Screen) Resize(w, h int) {
 
 // Clear resets the back grid to blank cells so a frame starts clean.
 func (s *Screen) Clear() { s.clearBack() }
+
+// Invalidate forgets what the terminal last showed: the next Flush
+// repaints every cell and clears the screen first. Used after a resize,
+// a repaint request, a suspend/resume, and any moment the terminal
+// content may have changed outside the diff.
+func (s *Screen) Invalidate() {
+	s.cells = make([]Cell, s.w*s.h) // zero cells differ from every painted cell
+	s.lastX, s.lastY = -1, -1
+	s.out.WriteString("\x1b[2J")
+	s.out.WriteString(resetSGR())
+}
 
 // SetCell paints one cell. x/y outside the grid are ignored — widgets can
 // draw their full geometry without clamping every coordinate. Painting a
@@ -158,13 +174,15 @@ func (s *Screen) VLine(x, y, h int, r rune, st Style) {
 }
 
 // Begin starts the alternate-screen session: hide the caret, enable
-// SGR-1006 mouse tracking (with motion — hover highlighting is part of the
-// design language) and focus reporting.
+// SGR-1006 mouse tracking (with motion — hover highlighting is part of
+// the design language; skipped when S3B_TUI_MOUSE=0) and focus reporting.
 func (s *Screen) Begin() {
 	s.out.WriteString("\x1b[?1049h") // alternate screen
 	s.out.WriteString("\x1b[?25l")   // caret off
-	s.out.WriteString("\x1b[?1003h") // any-motion mouse tracking
-	s.out.WriteString("\x1b[?1006h") // SGR mouse encoding
+	if s.mouse {
+		s.out.WriteString("\x1b[?1003h") // any-motion mouse tracking
+		s.out.WriteString("\x1b[?1006h") // SGR mouse encoding
+	}
 	s.out.WriteString("\x1b[?1004h") // focus in/out reporting
 	s.out.WriteString(resetSGR())
 	s.out.Flush()
@@ -175,8 +193,10 @@ func (s *Screen) Begin() {
 func (s *Screen) End() {
 	s.out.WriteString(resetSGR())
 	s.out.WriteString("\x1b[?1004l")
-	s.out.WriteString("\x1b[?1006l")
-	s.out.WriteString("\x1b[?1003l")
+	if s.mouse {
+		s.out.WriteString("\x1b[?1006l")
+		s.out.WriteString("\x1b[?1003l")
+	}
 	s.out.WriteString("\x1b[?25h")
 	s.out.WriteString("\x1b[?1049l")
 	s.out.Flush()

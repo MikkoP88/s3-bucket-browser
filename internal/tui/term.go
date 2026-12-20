@@ -22,12 +22,20 @@ type Terminal struct {
 func openTerminal() *Terminal {
 	t := &Terminal{in: os.Stdin}
 	t.w, t.h = t.probeSize()
-	if term.IsTerminal(int(t.in.Fd())) {
-		if restore, err := makeRaw(t.in); err == nil {
-			t.restore, t.raw = restore, true
-		}
-	}
+	t.enterRaw()
 	return t
+}
+
+// enterRaw puts a tty stdin into raw mode (idempotent; a pipe stays a
+// pipe). Called again after a suspend so the resumed session keeps the
+// key grammar (Ctrl+C as a key, no echo).
+func (t *Terminal) enterRaw() {
+	if t.raw || !term.IsTerminal(int(t.in.Fd())) {
+		return
+	}
+	if restore, err := makeRaw(t.in); err == nil {
+		t.restore, t.raw = restore, true
+	}
 }
 
 // Close restores the console mode (idempotent).
@@ -36,24 +44,30 @@ func (t *Terminal) Close() {
 		t.restore()
 		t.restore = nil
 	}
+	t.raw = false
 }
 
 // Size returns the last known geometry.
 func (t *Terminal) Size() (int, int) { return t.w, t.h }
 
-// sizeOverride names a pipe-run geometry: S3B_TUI_SIZE=WxH.
+// sizeOverride names a pipe-run geometry: S3B_TUI_SIZE=WxH. A value
+// that is malformed or below 20x5 is ignored (the default stands) —
+// never a panic, never a 1x1 boot into the size message.
 func sizeOverride() (int, int, bool) {
 	v := os.Getenv("S3B_TUI_SIZE")
 	if v == "" {
 		return 0, 0, false
 	}
-	parts := strings.SplitN(v, "x", 2)
-	w, err1 := strconv.Atoi(parts[0])
-	h, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || w < 20 || h < 5 || len(parts) != 2 {
+	w, h, ok := strings.Cut(v, "x")
+	if !ok {
 		return 0, 0, false
 	}
-	return w, h, true
+	cols, err1 := strconv.Atoi(w)
+	rows, err2 := strconv.Atoi(h)
+	if err1 != nil || err2 != nil || cols < 20 || rows < 5 {
+		return 0, 0, false
+	}
+	return cols, rows, true
 }
 
 // probeSize asks the terminal, falling back to the override then a

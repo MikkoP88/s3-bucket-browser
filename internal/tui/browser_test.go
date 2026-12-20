@@ -139,20 +139,13 @@ func nameOf(b *Browser, i int) string {
 	return strings.TrimSpace(b.grid.Rows[i].Cells[0])
 }
 
-// draw paints the exact redraw composition — root, then every modal
-// over its backdrop — and answers the plain-text frame.
+// draw paints the exact frame composition the loop paints (App.compose:
+// root, then menu, then every modal over its backdrop — nothing over a
+// too-small message) and answers the plain-text frame.
 func draw(t *testing.T, app *App, b *Browser) []string {
 	t.Helper()
-	s := app.Screen()
-	s.Clear()
-	b.Draw(s)
-	w, h := s.Size()
-	for _, m := range app.modals {
-		s.FillRect(0, 0, w, h, Style{Bg: theme.Overlay})
-		m.Layout(w, h)
-		m.Draw(s)
-	}
-	return s.PlainLines()
+	app.compose()
+	return app.Screen().PlainLines()
 }
 
 func key(r rune) KeyEvent { return KeyEvent{Key: KeyRune, Rune: r} }

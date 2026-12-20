@@ -7,8 +7,11 @@ package profile
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 	"sync"
+	"time"
 
 	"github.com/zalando/go-keyring"
 )
@@ -20,21 +23,81 @@ var (
 	keyringUsable bool
 )
 
+// The probe bound. The keyring is an OPTIONAL integration: a host
+// without one gets the plaintext store with its notice, and an
+// encrypted store gets the honest ErrSecureNeedsKeyring. What it must
+// never do is hold the boot: the Linux Secret Service answers through
+// D-Bus calls with no timeout of their own — a locked collection waits
+// for a prompt, and on a headless box nobody can see it. The probe
+// therefore runs under a bound; a verdict that does not land in time
+// is "no keyring". The default leaves a human time to answer a real
+// prompt on a desktop; operators of headless fleets tighten it with
+// S3B_KEYRING_PROBE_MS (or skip the keyring outright with
+// S3B_NO_KEYRING=1).
+const (
+	keyringProbeDefault = 20 * time.Second
+	keyringProbeEnv     = "S3B_KEYRING_PROBE_MS"
+	keyringNoticeAfter  = 2 * time.Second
+)
+
+// keyringProbeTimeout answers the probe bound: S3B_KEYRING_PROBE_MS
+// when it names a positive number of milliseconds, else the default.
+func keyringProbeTimeout() time.Duration {
+	v := os.Getenv(keyringProbeEnv)
+	if v == "" {
+		return keyringProbeDefault
+	}
+	ms, err := strconv.Atoi(v)
+	if err != nil || ms <= 0 {
+		return keyringProbeDefault
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// probeKeyring stores and deletes a throwaway entry — the verdict is
+// whether both the OS keyring answered and the write landed.
+func probeKeyring() bool {
+	const probe = "s3b-keyring-probe"
+	if err := keyring.Set(keyringService, probe, "x"); err != nil {
+		return false
+	}
+	_ = keyring.Delete(keyringService, probe)
+	return true
+}
+
 // keyringAvailable probes the OS keyring once and caches the verdict.
-// The probe stores and deletes a throwaway entry. S3B_NO_KEYRING=1 skips
-// the keyring entirely (checked live so tests can toggle it).
+// S3B_NO_KEYRING=1 skips the keyring entirely (checked live so tests
+// can toggle it). The probe runs on its own goroutine under the bound:
+// a slow or silent keyring costs the bound, never the boot; a late
+// answer never flips the verdict (the store has already been read on
+// the strength of it).
 func keyringAvailable() bool {
 	if os.Getenv("S3B_NO_KEYRING") == "1" {
 		return false
 	}
 	keyringOnce.Do(func() {
-		const probe = "s3b-keyring-probe"
-		if err := keyring.Set(keyringService, probe, "x"); err != nil {
-			keyringUsable = false
-			return
+		bound := keyringProbeTimeout()
+		done := make(chan bool, 1)
+		go func() { done <- probeKeyring() }()
+		notice := time.NewTimer(keyringNoticeAfter)
+		defer notice.Stop()
+		deadline := time.NewTimer(bound)
+		defer deadline.Stop()
+		for {
+			select {
+			case ok := <-done:
+				keyringUsable = ok
+				return
+			case <-notice.C:
+				// Invisible in the GUI; on a terminal it names the wait and
+				// the switch — never a silent hang.
+				fmt.Fprintln(os.Stderr, "s3b: waiting for the OS keyring to answer ("+keyringProbeEnv+" bounds the wait, S3B_NO_KEYRING=1 skips it)")
+			case <-deadline.C:
+				fmt.Fprintln(os.Stderr, "s3b: the OS keyring did not answer in time — continuing without it")
+				keyringUsable = false
+				return
+			}
 		}
-		_ = keyring.Delete(keyringService, probe)
-		keyringUsable = true
 	})
 	return keyringUsable
 }

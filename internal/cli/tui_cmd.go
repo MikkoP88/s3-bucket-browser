@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/MikkoP88/s3-bucket-browser/internal/tui"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
@@ -38,6 +40,13 @@ func tuiCmd() *cobra.Command {
 			err = app.Run()
 			browser.Close()
 			if err != nil {
+				// A termination signal ends the session with the shell's
+				// 128+signo code and no error line (the terminal is already
+				// restored, the face torn down).
+				var se *tui.SignalExit
+				if errors.As(err, &se) {
+					os.Exit(se.Code())
+				}
 				return opErr(err)
 			}
 			return nil

@@ -186,7 +186,7 @@ func (t *Table) Draw(s *Screen) {
 
 		if t.Multi {
 			if t.Marks[ri] {
-				s.Text(ix, yy, string(glCheck), stAccent())
+				s.Text(ix, yy, string(glMark), stAccent())
 			}
 		}
 

@@ -1270,6 +1270,8 @@ bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
 | Space · Ctrl+Click | mark items |
 | Alt+Enter · F1 | properties · key map |
 | F5 · `r` · Tab | refresh · refresh · rail ↔ listing |
+| Ctrl+L | full repaint (a torn frame, a stray line from a background job) |
+| Ctrl+Z | suspend to the shell (unix; `fg` returns and repaints) |
 | Ctrl+C ×2 · Ctrl+Q · `:q` | quit |
 
 The mouse drives everything the keyboard does: click to select,
@@ -1281,3 +1283,54 @@ Automation and pipes: `S3B_TUI_SIZE=WxH` fixes the geometry and
 `S3B_TUI_FRAMES=<path>` writes every rendered frame as JSON lines,
 so scripts can drive the face without a terminal — the same hooks
 the verification battery walks it black-box with.
+
+### Terminals and environments
+
+The terminal face is built for machines that have nothing but a
+shell. The headless build (`-tags s3b_headless` — the server and
+container edition) is one static binary, pure Go (no cgo, no libc),
+no GUI runtime, no external program required to operate.
+`scripts/static-check.sh` holds that contract on every CI run — six
+static cross-builds with cgo off, statically linked ELF on Linux,
+and a full boot/quit session inside `alpine` and
+`gcr.io/distroless/static` — and `internal/tui/nodeps_test.go` holds
+it at the source level (no process may be spawned outside three
+optional GUI conveniences).
+
+**Signals.** A dropped SSH session (SIGHUP), a supervisor's SIGTERM
+or `kill -INT` ends the session the way a quit does: the face is
+torn down, the terminal restored, and the process exits with the
+shell convention `128 + signo` (129, 143, 130) and no error line.
+Ctrl+Z suspends to the shell on unix — the terminal is handed back
+while the job is stopped and re-seated after `fg` with a full
+repaint. Ctrl+L forces a full repaint at any time.
+
+**Glyphs and locale.** The face draws with UTF-8 box and marker
+glyphs; when the locale says the terminal cannot show them (the
+first set of `LC_ALL`, `LC_CTYPE`, `LANG` names no UTF-8 — `C`,
+`POSIX`, an ISO-8859 locale) it falls back to a pure-ASCII glyph
+set (`+`, `-`, `|`, `*`, `x`, `...`) so nothing renders as garbage.
+`S3B_TUI_ASCII=1` and `S3B_TUI_UTF8=1` force either set regardless
+of locale. Colors negotiate `COLORTERM`/`TERM` (truecolor, 256, 16,
+mono) and `NO_COLOR` is honored.
+
+**Mouse.** `S3B_TUI_MOUSE=0` turns SGR mouse tracking off for
+terminals where it steals text selection (everything stays
+keyboard-driven; the face boots, draws and quits normally).
+
+**Slow links and small terminals.** Frame output is diffed (only
+changed cells leave) and capped at one flush per 16 ms during a
+burst, so a paste or a fast listing never floods a slow link. Below
+40 columns × 8 rows the face draws one message — `terminal too
+small` / `need at least 40x8` — instead of a torn layout, and lays
+out again as soon as the window grows. A malformed or sub-20×5
+`S3B_TUI_SIZE` is ignored, never a crash.
+
+**The keyring.** The OS keyring is optional: without one, secrets
+stay in the 0600 config file (and an encrypted store says so
+honestly). The boot probe waits for the keyring under a bound
+(20 s by default — enough to answer a real unlock prompt on a
+desktop; `S3B_KEYRING_PROBE_MS=<ms>` tightens it for headless
+fleets) and `S3B_NO_KEYRING=1` skips the keyring outright. A
+keyring that never answers costs the bound and never the session:
+the face boots without it.

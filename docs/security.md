@@ -13,7 +13,11 @@ and make destructive actions hard to do by accident.
   keyring.
 - **Fallback file, locked down.** On hosts without a keyring (headless
   servers, CI, test sandboxes) — or with `S3B_NO_KEYRING=1` — secrets fall
-  back to the config file created with `0600` permissions.
+  back to the config file created with `0600` permissions. The boot probe
+  that decides this is bounded (20 s by default, `S3B_KEYRING_PROBE_MS=<ms>`
+  to tighten it): a keyring that never answers — a locked SecretService
+  collection behind a headless session — costs the wait, announced on
+  stderr, and the app continues without it.
 - **Masked everywhere.** Secrets are masked in all human output *and* in
   `--json` output (`s3b profile list` shows masked values only). They are
   never written to logs.
