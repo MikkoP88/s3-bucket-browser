@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 )
 
 // Terminal-etiquette pins: the face must behave in a bare CLI
@@ -222,7 +224,26 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 				{Label: glUp + " fail.bin", Err: "boom"},
 			}
 		}, func() { b.xferOn = false; b.xfer = nil }, "Transfers"},
-		{"help", func() { app.handle(KeyEvent{Key: KeyF1}) }, func() { app.PopModal() }, "switch source rail"},
+		{"help", func() { app.handle(KeyEvent{Key: KeyF1}) }, func() { app.PopModal() }, "focus: listing"},
+		{"tasks panel", func() {
+			b.taskOn = true
+			b.tasks = []api.TaskInfo{{ID: "j1", Kind: "upload", Label: glUp + " " + long, Status: api.JobRunning, DoneUnits: 3, TotalUnits: 9,
+				Phase: api.PhaseTransfer, Current: "x.bin", Speed: 2048, ElapsedMs: 1500}}
+		}, func() { b.taskOn = false; b.tasks = nil }, "Tasks"},
+		{"event log drawer", func() {
+			b.logOn = true
+			b.logs = []api.LogLine{{Time: time.Now(), Level: api.LogError, Scope: "transfer", Source: "lab", Message: "the wire refused the request"}}
+		}, func() { b.logOn = false; b.logs = nil }, "Event log"},
+		{"context menu", func() { app.handle(key('m')) }, func() { app.CloseMenu() }, "Rename"},
+		{"conflict dialog", func() {
+			b.promptConflicts([]api.ConflictInfo{{Key: long, DecisionKey: "/" + long, SrcSize: 9, SrcTime: "2026-12-21T00:00:00Z",
+				DstSize: 12, DstTime: "2026-12-20T00:00:00Z"}}, func(string, map[string]string) {})
+		}, func() { app.PopModal() }, "already exist at the destination"},
+		{"classic conflict", func() { b.promptConflict("upload", func(string) {}) }, func() { app.PopModal() }, "pre-checked"},
+		{"exit guard", func() { b.confirmExit("2 transfer(s) are running") }, func() { app.PopModal() }, "Exit anyway?"},
+		{"read-only refusal", func() {
+			b.flash(fmt.Sprintf("%s is read-only %s %s refused", "lab", glDash, "upload"), false)
+		}, func() { b.toast = "" }, "read-only"},
 		{"properties", func() {
 			walkTo(t, app, b, "beta.bin") // a file: the full property table
 			app.handle(KeyEvent{Key: KeyEnter, Mod: ModAlt})
@@ -410,7 +431,12 @@ func TestRepaintCap(t *testing.T) {
 // TestCtrlLRepaintsEverything pins the user's repaint key: Ctrl+L
 // clears the screen and the next flush re-emits every cell (a stray
 // message from a background job, a torn frame over a slow link).
-func TestCtrlLRepaintsEverything(t *testing.T) {
+// TestRepaintEverything pins the full-repaint road (the desktop face's
+// Ctrl+L, which the terminal face spends on the event log drawer — the
+// repaint rides the command bar's :repaint): the screen is cleared, the
+// damage diff dropped and the dirty flag raised, so the next loop pass
+// paints every cell from the home cursor even when nothing else changed.
+func TestRepaintEverything(t *testing.T) {
 	app, b, _, _ := newLocalBrowser(t)
 	waitRows(t, app, b, 4)
 	buf := screenToBuffer(app)
@@ -424,22 +450,64 @@ func TestCtrlLRepaintsEverything(t *testing.T) {
 	idle := buf.Len()
 
 	buf.Reset()
-	app.handle(KeyEvent{Key: KeyRune, Rune: 'l', Mod: ModCtrl})
+	if app.dirty {
+		t.Fatal("an idle painted screen must not be dirty")
+	}
+	enterCommand(t, app, "repaint")
 	app.screen.out.Flush() // Invalidate writes through the bufio writer
 	if !bytes.Contains(buf.Bytes(), []byte("\x1b[2J")) {
-		t.Fatal("Ctrl+L must clear the screen")
+		t.Fatal(":repaint must clear the screen")
 	}
 	buf.Reset()
 	app.paint()
 	again := buf.Len()
 	if again <= idle {
-		t.Fatalf("Ctrl+L: the next flush emitted %d bytes, the idle diff is %d — the screen was not repainted", again, idle)
+		t.Fatalf(":repaint: the next flush emitted %d bytes, the idle diff is %d — the screen was not repainted", again, idle)
 	}
 	if again < full/2 {
-		t.Fatalf("Ctrl+L: repaint emitted %d bytes, the full frame is %d", again, full)
+		t.Fatalf(":repaint: repaint emitted %d bytes, the full frame is %d", again, full)
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("\x1b[1;1H")) {
 		t.Fatal("a full repaint starts at the home cell")
+	}
+	// Repaint's contract on its own: a painted idle screen is clean, and
+	// the call raises the flag the live loop redraws on (a queued key
+	// already sets it, so the function is pinned in isolation here).
+	if app.dirty {
+		t.Fatal("an idle painted screen must not be dirty")
+	}
+	app.Repaint()
+	if !app.dirty {
+		t.Fatal("Repaint must raise the dirty flag — a live loop repaints on it")
+	}
+	app.paint() // consume that repaint so the drawer leg below starts clean
+	buf.Reset()
+	app.screen.out.Flush()
+	buf.Reset()
+
+	// Ctrl+L is the event log drawer in this face — it opens and closes
+	// the drawer and never clears the screen.
+	buf.Reset()
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'l', Mod: ModCtrl})
+	app.screen.out.Flush()
+	if !b.logOn {
+		t.Fatal("Ctrl+L must open the event log drawer")
+	}
+	if bytes.Contains(buf.Bytes(), []byte("\x1b[2J")) {
+		t.Fatal("Ctrl+L is not a repaint in this face")
+	}
+	if FindText(draw(t, app, b), "Event log") < 0 {
+		t.Fatal("the open drawer must paint")
+	}
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'l', Mod: ModCtrl})
+	if b.logOn {
+		t.Fatal("a second Ctrl+L must close the drawer")
+	}
+	// Esc closes it too (the ladder's second rung).
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'l', Mod: ModCtrl})
+	app.handle(KeyEvent{Key: KeyEsc})
+	if b.logOn {
+		t.Fatal("Esc must close the event log drawer")
 	}
 }
 

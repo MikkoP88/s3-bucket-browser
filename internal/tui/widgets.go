@@ -393,11 +393,20 @@ func (t *Table) HandleMouse(m MouseEvent) bool {
 		}
 		now := time.Now()
 		dbl := ri == t.lastClk.row && now.Sub(t.lastClk.at) < 450*time.Millisecond
-		t.lastClk.row, t.lastClk.at = ri, now
-		if k, ok := t.Marks[ri]; k && ok && m.Mod == ModCtrl {
-			delete(t.Marks, ri)
-		} else if m.Mod == ModCtrl && !t.Marks[ri] {
-			t.Marks[ri] = true
+		// Only the left button counts toward a double-click: a right
+		// click (the context menu) or a middle click after a left one is
+		// two gestures, not one doubled.
+		if m.Button == ButtonLeft {
+			t.lastClk.row, t.lastClk.at = ri, now
+		} else {
+			dbl = false
+		}
+		if m.Button == ButtonLeft {
+			if k, ok := t.Marks[ri]; k && ok && m.Mod == ModCtrl {
+				delete(t.Marks, ri)
+			} else if m.Mod == ModCtrl && !t.Marks[ri] {
+				t.Marks[ri] = true
+			}
 		}
 		t.Sel = ri
 		t.clamp()

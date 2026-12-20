@@ -455,7 +455,14 @@ func TestDialogKeysAndButtons(t *testing.T) {
 	if !sawContent {
 		t.Fatal("OnKey must see keys first")
 	}
+	// The safe default: a fresh dialog focuses its first button, so Enter
+	// alone takes it — every guard dialog lists Cancel first.
+	d.HandleKey(KeyEvent{Key: KeyEnter})
+	if len(fired) != 1 || fired[0] != "cancel" {
+		t.Fatalf("enter alone must take the first button: %v", fired)
+	}
 	// Roving focus: Tab cycles forward, Enter fires the focused verb.
+	fired = nil
 	d.HandleKey(KeyEvent{Key: KeyTab})
 	d.HandleKey(KeyEvent{Key: KeyEnter})
 	if len(fired) != 1 || fired[0] != "delete" {

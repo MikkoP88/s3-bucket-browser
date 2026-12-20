@@ -8,6 +8,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,6 +48,14 @@ const (
 	// width 1 — the ServerConn has zero synchronization, so its lock
 	// law keeps one probe in flight.
 	conflictProbeWidth = 8
+)
+
+// The caps' refusals. errors.Is tells "too big to pre-check — ask for a
+// whole-transfer policy" from a pre-check that failed for a real reason
+// (an unreadable source, an unknown destination), which no policy cures.
+var (
+	ErrConflictTooManyFiles = errors.New("too many files to pre-check")
+	ErrConflictTooManyRows  = errors.New("too many conflicting files to list")
 )
 
 // The plan memo: the pre-check's walk is exactly the walk the transfer
@@ -151,7 +160,7 @@ func (a *App) CheckConflicts(items []XferItem, localPaths []string, dest XferDes
 		return []ConflictInfo{}, nil
 	}
 	if len(plan.files) > conflictMaxFiles {
-		return nil, fmt.Errorf("too many files to pre-check (%d)", len(plan.files))
+		return nil, fmt.Errorf("%w (%d)", ErrConflictTooManyFiles, len(plan.files))
 	}
 	sctx, scancel := a.quickCtx()
 	defer scancel()
@@ -212,7 +221,7 @@ func (a *App) CheckConflicts(items []XferItem, localPaths []string, dest XferDes
 	// A truncated list cannot carry per-file decisions — the dialog then
 	// applies the chosen action to the WHOLE transfer (classic behavior).
 	if truncated {
-		return nil, fmt.Errorf("too many conflicting files to list")
+		return nil, ErrConflictTooManyRows
 	}
 	return out, nil
 }

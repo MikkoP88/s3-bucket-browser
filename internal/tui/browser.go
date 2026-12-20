@@ -40,14 +40,35 @@ const (
 	// 150 growing re-projections of 150k rows would stall the loop.
 	// C5 replaces this with the GUI's sliding window.
 	streamFoldCap = 20000
+
+	// logDrawerLines is how many of the ring the Ctrl+L drawer shows at
+	// most (its window scrolls with the ring's tail: the newest line is
+	// always the bottom one).
+	logDrawerLines = 500
 )
 
 // statusHintsLine is the status bar's key-hint strip, built from the
 // active glyph set so the ASCII face stays pure ASCII.
 func statusHintsLine() string {
 	return " f1 help " + glSep + " f2 rename " + glSep + " f7 mkdir " + glSep + " del delete " + glSep +
-		" u upload " + glSep + " d download " + glSep + " c copy " + glSep + " v paste " + glSep + " : cmd"
+		" u upload " + glSep + " d download " + glSep + " c copy " + glSep + " v paste " + glSep + " f3 xfers " + glSep +
+		" ctrl+l log " + glSep + " q quit"
 }
+
+// Panel focus: Tab walks the listing → the source rail → the transfers
+// panel (when open) → the tasks panel (when open) → the listing. A
+// panel's keys act on its selected row; everything else stays the
+// face's grammar (the quit keys included).
+const (
+	panelNone = iota
+	panelXfer
+	panelTasks
+	panelLog // the Ctrl+L drawer: a rect for the hit test only, never a focus stop
+
+	// stopRail is the source rail's stop on the Tab cycle — the rail is
+	// not a panel, so it carries a sentinel below every panel id.
+	stopRail = -1
+)
 
 // Browser is the interactive face: a source rail on the left, the
 // current listing on the right, a dim status bar of key hints, a ':'
@@ -113,9 +134,18 @@ type Browser struct {
 	toastOk bool
 	toastT  time.Time
 
-	xfer   []*xferRow
-	xferOn bool
-	clip   []clipEntry
+	panel   int // panelNone | panelXfer | panelTasks — which bottom panel holds the keys
+	xfer    []*xferRow
+	xferOn  bool
+	xferSel int // the transfers panel's selected row, -1 when none
+	xferOff int // its viewport fold
+	taskOn  bool
+	tasks   []api.TaskInfo // the service's merged task snapshot (every job + every tracked task)
+	taskSel int
+	taskOff int
+	logOn   bool // the Ctrl+L event-log drawer
+	clip    []clipEntry
+	clipDir string // the prefix the clipboard was copied from (the same-folder refusal)
 
 	logs         []api.LogLine // the event log ring
 	legacyN      int           // on-disk legacy source count; -1 until counted
@@ -139,10 +169,20 @@ type xferRow struct {
 	Label  string
 	Sent   int64
 	Totl   int64
+	Files  string // "done/total files" once the job names them
 	Done   bool
 	Cancel bool
+	Paused bool
 	Err    string
 }
+
+// live reports a row whose job is still running (the panel's pause,
+// cancel and retry verbs key on it).
+func (x *xferRow) live() bool { return x.ID != "" && !x.Done && x.Err == "" && !x.Cancel }
+
+// settledFailed reports a row whose job ended with failures or a cancel
+// and so has something RetryTransfer can resubmit.
+func (x *xferRow) settledFailed() bool { return x.ID != "" && (x.Err != "" || x.Cancel) }
 
 // listResult is the MsgList payload of the non-streamed listings (the
 // account's buckets, remote folders).
@@ -180,6 +220,8 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 		sortAsc: true,
 		prefix:  "/",
 		legacyN: -1,
+		xferSel: -1,
+		taskSel: -1,
 		version: version,
 	}
 
@@ -210,7 +252,7 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 	app.OnMsg(b.onMsg)
 	app.OnEngineEvent(b.onEngine)
 	app.OnSettled(b.settled)
-	app.OnQuitHint = func() { b.flash("Ctrl+C again to quit", false) }
+	app.OnQuitRequest = b.requestQuit // every quit key rides the exit guard
 	app.OnPasteTarget(func() pasteReceiver {
 		if ti := b.activeInput(); ti != nil {
 			return ti
@@ -257,11 +299,16 @@ func (b *Browser) Draw(s *Screen) {
 		return
 	}
 	w, h := s.Size()
-	xferH := 0
-	if b.xferOn && len(b.xfer) > 0 {
-		xferH = min(max(len(b.xfer)+3, 5), h/2)
+	// A panel a resize squeezed out releases the keys here too — the
+	// paint and the key router must agree on what holds focus.
+	if b.panel != panelNone && !b.panelVisible(b.panel) {
+		b.panel, b.pane = panelNone, false
 	}
-	bodyH := h - 2 - xferH
+	// The bottom panels stack above the status bar — transfers, tasks,
+	// the log drawer — each sized to its rows under a shared budget that
+	// keeps the listing the larger part of the face whatever is open.
+	xferH, taskH, logH := b.panelHeights(h)
+	bodyH := h - 2 - xferH - taskH - logH
 
 	// Header: identity, breadcrumb, version.
 	s.Text(1, 0, " s3b ", stAccent().Bold())
@@ -271,11 +318,11 @@ func (b *Browser) Draw(s *Screen) {
 	// Source rail + listing.
 	railW := min(30, max(w/4, 18))
 	b.src.SetRect(0, 1, railW, bodyH)
-	b.src.Focused = b.pane
+	b.src.Focused = b.pane && b.panel == panelNone
 	b.src.Draw(s)
 
 	b.grid.SetRect(railW, 1, w-railW, bodyH)
-	b.grid.Focused = !b.pane
+	b.grid.Focused = !b.pane && b.panel == panelNone
 	b.grid.Title = "Objects"
 	if b.loading {
 		b.grid.Title = "Objects " + glSep + " loading" + glyphEllipsis
@@ -284,31 +331,268 @@ func (b *Browser) Draw(s *Screen) {
 	}
 	b.grid.Draw(s)
 
-	// Transfer panel.
-	if xferH > 0 {
-		bx := Box{BaseWidget: BaseWidget{x: 0, y: h - 1 - xferH, w: w, h: xferH}, Title: "Transfers", Hint: "f8"}
+	// The panels, bottom-up: tasks, transfers, the log drawer.
+	y := h - 1
+	if taskH > 0 {
+		y -= taskH
+		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: taskH}, Title: "Tasks", Hint: "f6", Focused: b.panel == panelTasks}
 		bx.Draw(s)
 		ix, iy, iw, _ := bx.Inner()
-		for i, xr := range b.xfer[:min(len(b.xfer), xferH-2)] {
-			yy := iy + i
+		visible := taskH - 2
+		b.taskOff = clampWindow(b.taskOff, b.taskSel, len(b.tasks), visible)
+		for vi := range min(visible, len(b.tasks)-b.taskOff) {
+			ti := b.taskOff + vi
+			if ti < 0 || ti >= len(b.tasks) {
+				break
+			}
+			yy := iy + vi
+			if ti == b.taskSel {
+				s.FillRect(ix, yy, iw, 1, stSel())
+			}
+			b.drawTask(s, ix, yy, iw, &b.tasks[ti], ti == b.taskSel)
+		}
+	}
+	if xferH > 0 {
+		y -= xferH
+		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: xferH}, Title: "Transfers", Hint: "f3", Focused: b.panel == panelXfer}
+		bx.Draw(s)
+		ix, iy, iw, _ := bx.Inner()
+		visible := xferH - 2
+		b.xferOff = clampWindow(b.xferOff, b.xferSel, len(b.xfer), visible)
+		for vi := range min(visible, len(b.xfer)-b.xferOff) {
+			xi := b.xferOff + vi
+			if xi < 0 || xi >= len(b.xfer) {
+				break
+			}
+			xr := b.xfer[xi]
+			yy := iy + vi
+			if xi == b.xferSel {
+				s.FillRect(ix, yy, iw, 1, stSel())
+			}
 			st := stPlain()
+			if xi == b.xferSel {
+				st = stSel()
+			}
 			switch {
 			case xr.Err != "":
 				st = stDanger()
 			case xr.Done:
 				st = stOk()
+			case xr.Paused:
+				st = stWarn()
 			}
 			label := truncateFits(xr.Label, iw/2)
 			s.Text(ix, yy, label, st)
-			barW := iw - StringWidth(label) - 16
-			if barW > 4 && xr.Totl > 0 {
-				drawProgress(s, ix+iw-barW-13, yy, barW, float64(xr.Sent)/float64(xr.Totl))
+			// The row's right edge: the verdict or progress, then the
+			// file count before it when the job counts files.
+			tail := xferTail(xr)
+			filesW := 0
+			if xr.Files != "" {
+				filesW = StringWidth(xr.Files) + 2
 			}
-			s.TextRight(ix+iw-2, yy, b.xferTail(xr), stDim())
+			barW := iw - StringWidth(label) - 16 - filesW
+			if barW > 4 && xr.Totl > 0 {
+				drawProgress(s, ix+iw-barW-13-filesW, yy, barW, float64(xr.Sent)/float64(xr.Totl))
+			}
+			if xr.Files != "" {
+				s.TextRight(ix+iw-2-StringWidth(tail)-2, yy, xr.Files, stDim())
+			}
+			s.TextRight(ix+iw-2, yy, tail, stDim())
+		}
+	}
+	if logH > 0 {
+		y -= logH
+		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: logH}, Title: "Event log", Hint: "ctrl+l", Focused: false}
+		bx.Draw(s)
+		ix, iy, iw, _ := bx.Inner()
+		// The ring's tail, newest at the bottom — the line a verdict just
+		// wrote is always the last one under the eye.
+		tail := b.logs
+		if len(tail) > logH-2 {
+			tail = tail[len(tail)-(logH-2):]
+		}
+		lw := min(34, iw/2) // the stamp/scope column; the message takes the rest
+		for i, l := range tail {
+			st := stDim()
+			switch l.Level {
+			case api.LogError:
+				st = stDanger()
+			case api.LogWarn:
+				st = stWarn()
+			}
+			line := l.Time.Format("15:04:05") + " " + l.Level + " " + l.Scope
+			if l.Source != "" {
+				line += " " + l.Source
+			}
+			s.Text(ix, iy+i, truncateFits(line, lw), st)
+			s.Text(ix+lw+2, iy+i, truncateFits(l.Message, iw-lw-2), st)
 		}
 	}
 
 	b.drawStatus(s, w, h)
+}
+
+// Panel geometry: every open bottom panel is guaranteed its frame, a
+// header and one row; no panel grows past panelMaxH rows (it folds).
+const (
+	panelMinH = 3
+	panelMaxH = 8
+)
+
+// panelHeights answers the three bottom panels' heights at screen height
+// h: each open panel asks for its rows plus the frame, and the stack
+// shares a budget of three fifths of the chrome-free height so the
+// listing never becomes the smaller part of the face while every open
+// panel keeps its minimum. The transfers panel is served first — the
+// thing the user just started — then the tasks, then the log; what a
+// panel cannot get within the budget it yields in that same order, and
+// a panel the size squeezed out entirely (height 0) is not drawn and
+// cannot hold the keys (panelVisible).
+func (b *Browser) panelHeights(h int) (xferH, taskH, logH int) {
+	room := h - 2 - panelMinH // the listing keeps three rows whatever is open
+	if room < 0 {
+		room = 0
+	}
+	budget := min(room, (h-2)*3/5)
+	want := func(rows int) int { return min(max(rows, 1)+2, panelMaxH) }
+	var wants []int
+	if b.xferOn && len(b.xfer) > 0 {
+		wants = append(wants, want(len(b.xfer)))
+	} else {
+		wants = append(wants, 0)
+	}
+	if b.taskOn {
+		wants = append(wants, want(len(b.tasks)))
+	} else {
+		wants = append(wants, 0)
+	}
+	if b.logOn {
+		wants = append(wants, want(min(len(b.logs), logDrawerLines)))
+	} else {
+		wants = append(wants, 0)
+	}
+	// Every open panel is reserved its minimum before the first is
+	// served its full request.
+	open := 0
+	for _, w := range wants {
+		if w > 0 {
+			open++
+		}
+	}
+	if budget < panelMinH*open {
+		budget = min(panelMinH*open, room)
+	}
+	for i, w := range wants {
+		if w == 0 {
+			continue
+		}
+		later := 0
+		for _, w2 := range wants[i+1:] {
+			if w2 > 0 {
+				later += panelMinH
+			}
+		}
+		n := min(w, max(budget-later, 0))
+		if n < w && budget-n-later > 0 && budget-n-later < panelMinH {
+			n += budget - n - later // a sliver left over would be a frame with no row
+		}
+		wants[i] = n
+		budget -= n
+	}
+	return wants[0], wants[1], wants[2]
+}
+
+// panelRects answers where Draw seats the three bottom panels at the
+// current size — the mouse hit-test's map (it must agree with the paint
+// exactly, so both read the one formula).
+func (b *Browser) panelRects(w, h int) (map[int][4]int, int) {
+	xferH, taskH, logH := b.panelHeights(h)
+	out := map[int][4]int{}
+	y := h - 1
+	if taskH > 0 {
+		y -= taskH
+		out[panelTasks] = [4]int{0, y, w, taskH}
+	}
+	if xferH > 0 {
+		y -= xferH
+		out[panelXfer] = [4]int{0, y, w, xferH}
+	}
+	if logH > 0 {
+		y -= logH
+		out[panelLog] = [4]int{0, y, w, logH}
+	}
+	return out, h - 2 - xferH - taskH - logH
+}
+
+// clampWindow keeps sel visible inside a rows-long list shown through a
+// viewport of `visible` rows: the fold follows the selection, never the
+// other way round, and never leaves the universe.
+func clampWindow(off, sel, rows, visible int) int {
+	if visible < 1 || rows <= visible {
+		return 0
+	}
+	if sel >= 0 {
+		if sel < off {
+			off = sel
+		} else if sel >= off+visible {
+			off = sel - visible + 1
+		}
+	}
+	return min(max(off, 0), rows-visible)
+}
+
+// drawTask paints one tasks-panel row: the kind, the label, and the
+// verdict or the live progress on the right.
+func (b *Browser) drawTask(s *Screen, x, y, w int, t *api.TaskInfo, sel bool) {
+	st := stDim()
+	switch t.Status {
+	case api.TaskError:
+		st = stDanger()
+	case api.TaskDone:
+		st = stOk()
+	case api.TaskCanceled:
+		st = stWarn()
+	case api.TaskRunning, api.TaskQueued:
+		if t.Phase == api.PhasePaused {
+			st = stWarn()
+		} else {
+			st = stPlain()
+		}
+	}
+	if sel {
+		st = stSel()
+		if t.Status == api.TaskError {
+			st = Style{Bg: theme.SelBg, Fg: theme.Danger}
+		}
+	}
+	kind := t.Kind
+	if t.Phase != "" && t.Status == api.TaskRunning {
+		kind += "/" + t.Phase
+	}
+	s.Text(x, y, truncateFits(kind, 14), st)
+	s.Text(x+16, y, truncateFits(t.Label, w/2-16), st)
+	tail := taskTail(t)
+	s.TextRight(x+w-2, y, tail, st)
+}
+
+// taskTail is the right edge of a tasks row: the verdict for a settled
+// task, the counted progress for a running one.
+func taskTail(t *api.TaskInfo) string {
+	switch t.Status {
+	case api.TaskDone:
+		return string(glCheck) + " done"
+	case api.TaskError:
+		return string(glCross) + " " + truncateFits(t.Error, 24)
+	case api.TaskCanceled:
+		return string(glCross) + " canceled"
+	}
+	if t.TotalUnits > 0 {
+		return fmt.Sprintf("%d/%d", t.DoneUnits, t.TotalUnits)
+	}
+	if t.Current != "" {
+		return truncateFits(t.Current, 28)
+	}
+	return t.Status
 }
 
 // TooSmall reports that the screen is below the layout floor: Draw
@@ -351,8 +635,9 @@ func (b *Browser) drawStatus(s *Screen, w, h int) {
 	s.TextRight(w-2, y, count, stDim())
 }
 
-// xferTail paints the right edge of a transfer row: verdict or percent.
-func (b *Browser) xferTail(x *xferRow) string {
+// xferTail paints the right edge of a transfer row: verdict or percent,
+// a parked job behind the pause bar.
+func xferTail(x *xferRow) string {
 	switch {
 	case x.Err != "":
 		return string(glCross) + " failed "
@@ -361,7 +646,13 @@ func (b *Browser) xferTail(x *xferRow) string {
 	case x.Done:
 		return string(glCheck) + " done "
 	case x.Totl > 0:
-		return fmt.Sprintf("%d%% ", int(float64(x.Sent)/float64(x.Totl)*100))
+		pct := fmt.Sprintf("%d%% ", int(float64(x.Sent)/float64(x.Totl)*100))
+		if x.Paused {
+			return string(glVert) + string(glVert) + " " + pct
+		}
+		return pct
+	case x.Paused:
+		return string(glVert) + string(glVert) + " "
 	}
 	return ""
 }
@@ -405,33 +696,58 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 		return true
 	}
 
-	switch k.Key {
-	case KeyTab, KeyBacktab:
-		b.pane = !b.pane
-		return true
-	case KeyEsc:
-		if b.filter != "" {
-			b.setFilter("")
+	// The desktop's Ctrl grammar: Ctrl+C is Copy (never a quit key — a
+	// terminal habit of hammering Ctrl+C must not end a session with work
+	// in flight), Ctrl+L the event log, Ctrl+Q the quit road (claimed by
+	// the toolkit's appKey and routed through the exit guard).
+	if k.Key == KeyRune && k.Mod == ModCtrl {
+		switch k.Rune {
+		case 'c':
+			b.copyMarked()
+			return true
+		case 'l':
+			b.logOn = !b.logOn
 			return true
 		}
 		return false
+	}
+
+	switch k.Key {
+	case KeyTab, KeyBacktab:
+		b.cycleFocus(k.Key == KeyBacktab)
+		return true
+	case KeyEsc:
+		return b.escape()
 	case KeyF1:
 		b.showHelp()
 		return true
+	case KeyF3:
+		b.toggleXfers()
+		return true
 	case KeyF5:
 		b.reload()
+		return true
+	case KeyF6:
+		b.toggleTasks()
 		return true
 	case KeyF7:
 		b.promptMkdir()
 		return true
 	case KeyF8:
-		b.xferOn = !b.xferOn
+		b.showProperties() // the desktop's inspector is the object's facts: here, the properties dialog
 		return true
 	case KeyDelete:
-		b.confirmDelete()
+		if b.panel == panelNone {
+			b.confirmDelete()
+		} else {
+			b.panelClearFinished()
+		}
 		return true
 	case KeyF2:
 		b.promptRename()
+		return true
+	case KeyF10:
+		b.openContextMenu(-1, -1)
 		return true
 	case KeyEnter:
 		if k.Mod == ModAlt {
@@ -451,6 +767,12 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 			b.filtering = true
 			b.filterIn.SetValue(b.filter)
 			return true
+		case 'q':
+			b.requestQuit()
+			return true
+		case 'm':
+			b.openContextMenu(-1, -1)
+			return true
 		case 'u':
 			b.promptUpload()
 			return true
@@ -464,8 +786,24 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 			b.pasteInto()
 			return true
 		case 'r':
+			if b.panel == panelXfer {
+				b.xferRetry()
+				return true
+			}
 			b.reload()
 			return true
+		}
+	}
+
+	// A focused panel owns the navigation keys and its own verbs — unless
+	// a resize squeezed it off the screen, in which case the keys fall
+	// back to the listing (an invisible panel must never swallow them).
+	if b.panel != panelNone {
+		if !b.panelVisible(b.panel) {
+			b.panel = panelNone
+			b.pane = false
+		} else {
+			return b.panelKeys(k)
 		}
 	}
 
@@ -480,11 +818,538 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 	return b.grid.HandleKey(k)
 }
 
-func (b *Browser) HandleMouse(m MouseEvent) bool {
-	if b.src.HandleMouse(m) {
+// escape is the Esc ladder: each press dismisses the one thing that is
+// on, the thing in motion first — an in-flight listing is canceled, the
+// log drawer closes, a focused panel releases its focus, the filter
+// clears, and last the marks (the desktop face's Esc law).
+func (b *Browser) escape() bool {
+	switch {
+	case b.loading:
+		b.cancelListing()
+		return true
+	case b.logOn:
+		b.logOn = false
+		return true
+	case b.panel != panelNone:
+		b.panel = panelNone
+		return true
+	case b.filter != "":
+		b.setFilter("")
+		return true
+	case len(b.grid.Marks) > 0:
+		b.grid.Marks = map[int]bool{}
 		return true
 	}
-	return b.grid.HandleMouse(m)
+	return false
+}
+
+// cycleFocus walks the focus stops: listing → source rail → transfers
+// panel (when it has rows) → tasks panel (when open) → listing; Backtab
+// walks the same loop backwards.
+func (b *Browser) cycleFocus(back bool) {
+	stops := []int{panelNone, stopRail}
+	if b.panelVisible(panelXfer) {
+		stops = append(stops, panelXfer)
+	}
+	if b.panelVisible(panelTasks) {
+		stops = append(stops, panelTasks)
+	}
+	cur := panelNone
+	if b.pane {
+		cur = stopRail
+	}
+	if b.panel != panelNone {
+		cur = b.panel
+	}
+	at := 0
+	for i, s := range stops {
+		if s == cur {
+			at = i
+		}
+	}
+	if back {
+		at = (at - 1 + len(stops)) % len(stops)
+	} else {
+		at = (at + 1) % len(stops)
+	}
+	b.pane = stops[at] == stopRail
+	b.panel = panelNone
+	if stops[at] != panelNone && stops[at] != stopRail {
+		b.panel = stops[at]
+	}
+}
+
+// toggleXfers shows or hides the transfers panel; closing a panel that
+// held the keys hands focus back to the listing (a hidden panel can
+// never keep the keys).
+func (b *Browser) toggleXfers() {
+	b.xferOn = !b.xferOn
+	if b.xferOn && len(b.xfer) == 0 {
+		b.flash("no transfers yet "+glDash+" u uploads, d downloads", false)
+	}
+	b.releasePanel(panelXfer)
+}
+
+// toggleTasks shows or hides the tasks panel; opening it takes a fresh
+// snapshot of the service's merged task list.
+func (b *Browser) toggleTasks() {
+	b.taskOn = !b.taskOn
+	if b.taskOn {
+		b.syncTasks()
+	}
+	b.releasePanel(panelTasks)
+}
+
+// releasePanel drops the keys from a panel that just went hidden or
+// empty.
+func (b *Browser) releasePanel(panel int) {
+	if b.panel == panel && !b.panelVisible(panel) {
+		b.panel = panelNone
+	}
+}
+
+// panelVisible reports whether the panel has a rect on screen at the
+// current size: a panel the budget squeezed out can neither draw nor
+// hold the keys.
+func (b *Browser) panelVisible(panel int) bool {
+	w, h := b.app.Screen().Size()
+	rects, _ := b.panelRects(w, h)
+	_, ok := rects[panel]
+	return ok
+}
+
+func (b *Browser) HandleMouse(m MouseEvent) bool {
+	w, h := b.app.Screen().Size()
+	rects, _ := b.panelRects(w, h)
+	for id, r := range rects {
+		if m.X < r[0] || m.X >= r[0]+r[2] || m.Y < r[1] || m.Y >= r[1]+r[3] {
+			continue
+		}
+		if id == panelLog {
+			return true // the drawer is read-only: its clicks land nowhere
+		}
+		return b.panelMouse(id, m, r)
+	}
+	// A click on the listing or the rail brings the focus back there.
+	if m.Type == MousePress && b.panel != panelNone {
+		b.panel = panelNone
+	}
+	if b.src.HandleMouse(m) {
+		b.pane = true
+		return true
+	}
+	if b.grid.HandleMouse(m) {
+		b.pane = false
+		if m.Button == ButtonRight && m.Type == MousePress {
+			b.openContextMenu(m.X, m.Y)
+		}
+		return true
+	}
+	return false
+}
+
+// ── the exit guard ─────────────────────────────────────────────────────────
+
+// requestQuit is every quit key's road (q, Ctrl+Q, :q): the service's
+// exit ladder answers first — an instant registry read — and a clean
+// session quits now; a busy one asks with the desktop's own grammar,
+// Cancel focused (the safe default), before anything is left behind.
+func (b *Browser) requestQuit() {
+	reason := b.svc.ExitBusyReason()
+	if reason == "" {
+		b.app.Quit()
+		return
+	}
+	b.confirmExit(reason)
+}
+
+// confirmExit is the exit-confirm dialog: the ladder's reason, the
+// question, and the two answers — Cancel (focused; Enter and Esc both
+// keep the session) and Exit anyway (the service's ConfirmExit releases
+// its guard, the loop ends, and Teardown's bounded Shutdown cancels and
+// closes whatever is still running).
+func (b *Browser) confirmExit(reason string) {
+	dw := max(StringWidth(reason)+6, 48)
+	d := &Dialog{
+		Title:  "Exit s3b",
+		Width:  min(dw, 80),
+		Height: 7,
+		Content: func(s *Screen, x, y, w, _ int) {
+			s.Text(x, y+1, truncateFits(reason, w), stWarn())
+			s.Text(x, y+3, "Exit anyway?", stPlain())
+		},
+		Buttons: []DialogButton{
+			{Label: "Cancel", Action: func() { b.app.PopModal() }},
+			{Label: "Exit anyway", Style: Style{Fg: theme.Danger}, Action: func() {
+				b.svc.ConfirmExit()
+				b.app.Quit()
+			}},
+		},
+		OnCancel: func() { b.app.PopModal() },
+	}
+	b.app.PushModal(d)
+}
+
+// ── read-only ──────────────────────────────────────────────────────────────
+
+// readOnly reports whether the seated source is a read-only mount: every
+// write affordance rests — the verb refuses before a prompt opens, with
+// the source named — while the reads (listing, download, properties)
+// stay. The service refuses the write anyway (ErrReadOnlySource); the
+// face refusing first is the desktop's law: no prompt that cannot end
+// well.
+func (b *Browser) readOnly() bool {
+	return b.seated() && b.sources[b.sel].ReadOnly
+}
+
+// refuseReadOnly is the write verbs' one refusal.
+func (b *Browser) refuseReadOnly(verb string) bool {
+	if !b.readOnly() {
+		return false
+	}
+	b.flash(fmt.Sprintf("%s is read-only %s %s refused", b.sources[b.sel].Name, glDash, verb), false)
+	return true
+}
+
+// ── the listing in flight ──────────────────────────────────────────────────
+
+// cancelListing is Esc on an in-flight listing: the stream is retired
+// and canceled by token (instant), the sequence moves on so a whole
+// listing already on the wire lands nowhere, and the face says so — the
+// rows that landed stay (a streamed page is truth), a listing that had
+// not landed yet leaves an honest empty grid under its crumb.
+func (b *Browser) cancelListing() {
+	b.cancelList()
+	b.listSeq++
+	b.pending = nil
+	b.loading = false
+	b.applyView()
+	b.flash("listing canceled", false)
+}
+
+// ── the bottom panels: transfers and tasks ─────────────────────────────────
+
+// syncTasks mirrors the service's merged task snapshot (every job and
+// every tracked engine task) into the tasks panel — instant, a registry
+// read — and keeps the selection inside the universe.
+func (b *Browser) syncTasks() {
+	b.tasks = b.svc.RunningTasks()
+	if b.taskSel >= len(b.tasks) {
+		b.taskSel = len(b.tasks) - 1
+	}
+	if b.taskOn && b.taskSel < 0 && len(b.tasks) > 0 {
+		b.taskSel = 0 // the panel came up over rows: the first is seated
+	}
+}
+
+// panelRows answers how many rows the panel shows at the current size.
+func (b *Browser) panelRows(panel int) int {
+	w, h := b.app.Screen().Size()
+	rects, _ := b.panelRects(w, h)
+	if r, ok := rects[panel]; ok {
+		return max(r[3]-2, 1)
+	}
+	return 1
+}
+
+// xferSelRow answers the transfers panel's selected row, nil when none.
+func (b *Browser) xferSelRow() *xferRow {
+	if b.xferSel < 0 || b.xferSel >= len(b.xfer) {
+		return nil
+	}
+	return b.xfer[b.xferSel]
+}
+
+// panelKeys is a focused panel's own grammar: the navigation keys move
+// its selection, and its verbs act on the selected row — the transfers
+// panel answers Enter/Space/p (pause/resume), x (cancel), r (retry) and
+// C/Del (clear finished); the tasks panel x (cancel) and C/Del. Anything
+// else falls through to the face's grammar (the quit keys included).
+func (b *Browser) panelKeys(k KeyEvent) bool {
+	n, sel := len(b.xfer), &b.xferSel
+	if b.panel == panelTasks {
+		n, sel = len(b.tasks), &b.taskSel
+	}
+	move := func(d int) {
+		switch {
+		case n == 0:
+			*sel = -1
+		case *sel < 0 && d > 0:
+			*sel = 0
+		case *sel < 0:
+			*sel = n - 1
+		default:
+			*sel = min(max(*sel+d, 0), n-1)
+		}
+	}
+	page := b.panelRows(b.panel)
+	switch k.Key {
+	case KeyUp:
+		move(-1)
+		return true
+	case KeyDown:
+		move(1)
+		return true
+	case KeyPgUp:
+		move(-page)
+		return true
+	case KeyPgDn:
+		move(page)
+		return true
+	case KeyHome:
+		if n > 0 {
+			*sel = 0
+		}
+		return true
+	case KeyEnd:
+		if n > 0 {
+			*sel = n - 1
+		}
+		return true
+	case KeyEnter:
+		if b.panel == panelXfer {
+			b.xferPauseResume()
+		}
+		return true
+	case KeyRune:
+		if k.Mod != 0 {
+			return false
+		}
+		switch k.Rune {
+		case ' ':
+			if b.panel == panelXfer {
+				b.xferPauseResume()
+			}
+			return true
+		case 'p':
+			if b.panel == panelXfer {
+				b.xferPauseResume()
+				return true
+			}
+		case 'x':
+			b.panelCancel()
+			return true
+		case 'C':
+			b.panelClearFinished()
+			return true
+		}
+	}
+	return false
+}
+
+// panelMouse is a mouse event inside a panel's rect: the wheel scrolls
+// its fold, a press seats the selection on the row under the pointer
+// (and the focus on the panel), a right press opens the row's menu.
+func (b *Browser) panelMouse(panel int, m MouseEvent, r [4]int) bool {
+	n := len(b.xfer)
+	off, sel := &b.xferOff, &b.xferSel
+	if panel == panelTasks {
+		n, off, sel = len(b.tasks), &b.taskOff, &b.taskSel
+	}
+	visible := max(r[3]-2, 1)
+	*off = clampWindow(*off, *sel, n, visible)
+	switch m.Type {
+	case MouseWheelUp:
+		*off = max(*off-3, 0)
+		return true
+	case MouseWheelDown:
+		*off = min(*off+3, max(n-visible, 0))
+		return true
+	case MouseRelease, MouseMotion:
+		return true
+	}
+	// A press on a row: select it, focus the panel, and let the right
+	// button open the row's menu.
+	if row := m.Y - r[1] - 1; row >= 0 && row < visible && *off+row < n {
+		*sel = *off + row
+	} else if *sel >= n {
+		*sel = n - 1
+	}
+	b.pane, b.panel = false, panel
+	if m.Button == ButtonRight {
+		b.openPanelMenu(panel, m.X, m.Y)
+	}
+	return true
+}
+
+// xferPauseResume toggles the selected live job's gate (instant: the
+// registry flips the phase; the job's walker honors it at its boundary
+// — uploads and downloads freeze the in-flight file mid-stream, cross
+// transfers at the next file).
+func (b *Browser) xferPauseResume() {
+	x := b.xferSelRow()
+	if x == nil {
+		b.flash("no transfer selected", false)
+		return
+	}
+	if !x.live() {
+		b.flash(x.Label+" is not running", false)
+		return
+	}
+	if x.Paused {
+		if b.svc.ResumeTransfer(x.ID) {
+			x.Paused = false
+			b.flash("resumed "+x.Label, true)
+		}
+		return
+	}
+	if b.svc.PauseTransfer(x.ID) {
+		x.Paused = true
+		b.flash("paused "+x.Label, true)
+	}
+}
+
+// panelCancel cancels the selected row's work (instant: a by-id cancel —
+// a transfer job, or any tracked task the tasks panel names).
+func (b *Browser) panelCancel() {
+	if b.panel == panelTasks {
+		if b.taskSel < 0 || b.taskSel >= len(b.tasks) {
+			b.flash("no task selected", false)
+			return
+		}
+		t := b.tasks[b.taskSel]
+		if t.Status != api.TaskRunning && t.Status != api.TaskQueued {
+			b.flash(t.Label+" is not running", false)
+			return
+		}
+		if b.svc.CancelTask(t.ID) {
+			b.flash("canceling "+t.Label, true)
+		}
+		b.syncTasks()
+		return
+	}
+	x := b.xferSelRow()
+	if x == nil {
+		b.flash("no transfer selected", false)
+		return
+	}
+	if !x.live() {
+		b.flash(x.Label+" is not running", false)
+		return
+	}
+	if b.svc.CancelTransfer(x.ID) {
+		b.flash("canceling "+x.Label, true)
+	}
+}
+
+// xferRetry resubmits the selected settled job's failed items as a fresh
+// job (a worker road; the service's refusions — still running, nothing
+// failed, no per-item rows — land as the toast).
+func (b *Browser) xferRetry() {
+	x := b.xferSelRow()
+	if x == nil {
+		b.flash("no transfer selected", false)
+		return
+	}
+	if !x.settledFailed() {
+		b.flash("nothing to retry "+glDash+" "+x.Label+" did not fail", false)
+		return
+	}
+	id := x.ID
+	b.startJob("retry "+strings.TrimPrefix(x.Label, "retry "), func() (string, error) {
+		return b.svc.RetryTransfer(id)
+	})
+}
+
+// panelClearFinished drops the settled rows of the focused panel and
+// the service's finished jobs/tasks with them.
+func (b *Browser) panelClearFinished() {
+	if b.panel == panelTasks {
+		b.clearTasks()
+		return
+	}
+	b.clearXfers()
+}
+
+// menuAction is one popup entry with the verb it runs.
+type menuAction struct {
+	MenuItem
+	run func()
+}
+
+// openMenu seats a popup at (x,y) — the toolkit pulls it inside the
+// screen — and closes it on a pick (Esc is the App's own law).
+func (b *Browser) openMenu(items []menuAction, x, y int) {
+	mi := make([]MenuItem, len(items))
+	for i, it := range items {
+		mi[i] = it.MenuItem
+	}
+	m := &Menu{Items: mi, OnPick: func(i int) {
+		b.app.CloseMenu()
+		if items[i].run != nil {
+			items[i].run()
+		}
+	}}
+	w, h := b.app.Screen().Size()
+	m.OpenAt(x, y, w, h)
+	b.app.OpenMenu(m)
+}
+
+// openContextMenu is the listing's context menu (right click, m, F10):
+// the desktop's object menu in the terminal's grammar — every entry is
+// the face's own verb, the write entries rest on a read-only source.
+func (b *Browser) openContextMenu(mx, my int) {
+	e := b.selected()
+	has := e != nil
+	ro := b.readOnly()
+	s3 := b.s3 && b.bucket != ""
+	items := []menuAction{
+		{MenuItem{Label: "Open", Accelerator: "Enter", Disabled: !has || !e.IsDir}, b.openEntry},
+		{MenuItem{Label: "Properties", Accelerator: "Alt+Enter", Disabled: !has}, b.showProperties},
+		{MenuItem{Label: "Rename" + glyphEllipsis, Accelerator: "F2", Disabled: !has || ro}, b.promptRename},
+		{MenuItem{Label: "Delete" + glyphEllipsis, Accelerator: "Del", Danger: true, Disabled: !has || ro}, b.confirmDelete},
+		{MenuItem{Separator: true}, nil},
+		{MenuItem{Label: "Download" + glyphEllipsis, Accelerator: "d", Disabled: !has || e.IsDir}, b.promptDownload},
+		{MenuItem{Label: "Copy", Accelerator: "c", Disabled: !has || !s3}, b.copyMarked},
+		{MenuItem{Label: "Paste here", Accelerator: "v", Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
+		{MenuItem{Separator: true}, nil},
+		{MenuItem{Label: "Upload" + glyphEllipsis, Accelerator: "u", Disabled: ro}, b.promptUpload},
+		{MenuItem{Label: "New folder" + glyphEllipsis, Accelerator: "F7", Disabled: ro}, b.promptMkdir},
+		{MenuItem{Label: "Refresh", Accelerator: "F5"}, b.reload},
+	}
+	if mx < 0 || my < 0 {
+		// The keyboard road: the menu opens on the selected row when it
+		// is on screen, else at the listing's top-left.
+		mx, my = b.grid.x+b.grid.w/3, b.grid.y+3
+		if has {
+			if _, iy, _, ih := b.grid.InnerRect(); b.grid.Sel-b.grid.Off >= 0 && b.grid.Sel-b.grid.Off < ih-2 {
+				mx, my = b.grid.x+8, iy+2+b.grid.Sel-b.grid.Off+1
+			}
+		}
+	}
+	b.openMenu(items, mx, my)
+}
+
+// openPanelMenu is a panel row's menu: the row's own verbs.
+func (b *Browser) openPanelMenu(panel int, mx, my int) {
+	if panel == panelTasks {
+		if b.taskSel < 0 || b.taskSel >= len(b.tasks) {
+			return
+		}
+		t := b.tasks[b.taskSel]
+		live := t.Status == api.TaskRunning || t.Status == api.TaskQueued
+		b.openMenu([]menuAction{
+			{MenuItem{Label: "Cancel", Accelerator: "x", Danger: true, Disabled: !live}, b.panelCancel},
+			{MenuItem{Separator: true}, nil},
+			{MenuItem{Label: "Clear finished", Accelerator: "C"}, b.panelClearFinished},
+		}, mx, my)
+		return
+	}
+	x := b.xferSelRow()
+	if x == nil {
+		return
+	}
+	label := "Pause"
+	if x.Paused {
+		label = "Resume"
+	}
+	b.openMenu([]menuAction{
+		{MenuItem{Label: label, Accelerator: "p", Disabled: !x.live()}, b.xferPauseResume},
+		{MenuItem{Label: "Cancel", Accelerator: "x", Danger: true, Disabled: !x.live()}, b.panelCancel},
+		{MenuItem{Label: "Retry failed items", Accelerator: "r", Disabled: !x.settledFailed()}, b.xferRetry},
+		{MenuItem{Separator: true}, nil},
+		{MenuItem{Label: "Clear finished", Accelerator: "C"}, b.panelClearFinished},
+	}, mx, my)
 }
 
 // ── sources ───────────────────────────────────────────────────────────────
@@ -526,7 +1391,7 @@ func (b *Browser) refreshSources() {
 			}
 		}
 		rows[i] = Row{
-			Cells:      []string{string(bd.Glyph) + " " + src.Name + scope},
+			Cells:      []string{string(bd.Glyph) + " " + src.Name + scope + roTag(src)},
 			CellStyles: []Style{{Fg: bd.Color}},
 			Data:       i,
 		}
@@ -537,6 +1402,15 @@ func (b *Browser) refreshSources() {
 	}
 	b.src.Sel = b.sel
 	b.src.MoveSel(0)
+}
+
+// roTag marks a read-only source on the rail — the write verbs rest on
+// it, and the rail says so before the first refusal.
+func roTag(src profile.Source) string {
+	if src.ReadOnly {
+		return " " + glSep + " read-only"
+	}
+	return ""
 }
 
 func (b *Browser) pickSourceByRow(r *Row) {
@@ -852,6 +1726,9 @@ func (b *Browser) onEngine(ev EngineEvent) {
 // landing job re-lists the view once.
 func (b *Browser) settled() {
 	b.syncXfer(b.svc.ActiveTransfers())
+	if b.taskOn {
+		b.syncTasks()
+	}
 	if b.reloadWanted {
 		b.reloadWanted = false
 		if b.seated() {
@@ -882,7 +1759,14 @@ func (b *Browser) syncXfer(jobs []api.JobInfo) {
 		}
 		wasLive := !x.Done && x.Err == ""
 		x.Sent, x.Totl = j.SentBytes, j.TotalBytes
+		x.Files = ""
+		if j.TotalFiles > 0 {
+			x.Files = fmt.Sprintf("%d/%d", j.DoneFiles, j.TotalFiles)
+		}
+		x.Paused = false
 		switch j.Status {
+		case api.JobRunning:
+			x.Paused = j.Phase == api.PhasePaused
 		case api.JobDone:
 			x.Done, x.Sent = true, x.Totl
 		case api.JobError:
@@ -899,6 +1783,9 @@ func (b *Browser) syncXfer(jobs []api.JobInfo) {
 				b.flash(string(glCross)+" "+x.Label+": "+x.Err, false)
 			}
 		}
+	}
+	if b.xferSel >= len(b.xfer) {
+		b.xferSel = len(b.xfer) - 1
 	}
 }
 
@@ -1204,6 +2091,9 @@ func (b *Browser) runVerb(okMsg string, fn func() error) {
 }
 
 func (b *Browser) promptMkdir() {
+	if b.refuseReadOnly("new folder") {
+		return
+	}
 	b.promptInput("New folder", "folder name", "", func(name string) { b.mkdirAt(name) })
 }
 
@@ -1214,6 +2104,9 @@ func (b *Browser) mkdirAt(name string) {
 	}
 	if b.s3 && b.bucket == "" {
 		b.flash("pick a bucket first", false)
+		return
+	}
+	if b.refuseReadOnly("new folder") {
 		return
 	}
 	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
@@ -1232,6 +2125,9 @@ func (b *Browser) promptRename() {
 		b.flash("nothing selected", false)
 		return
 	}
+	if b.refuseReadOnly("rename") {
+		return
+	}
 	b.promptInput("Rename", "new name", e.Name, func(name string) { b.renameEntry(*e, name) })
 }
 
@@ -1242,6 +2138,9 @@ func (b *Browser) renameEntry(e listing.Entry, name string) {
 	}
 	if b.s3 && b.bucket == "" {
 		b.flash("pick a bucket first", false)
+		return
+	}
+	if b.refuseReadOnly("rename") {
 		return
 	}
 	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
@@ -1273,6 +2172,9 @@ func (b *Browser) confirmDelete() {
 	}
 	if b.s3 && b.bucket == "" {
 		b.flash("pick a bucket first", false)
+		return
+	}
+	if b.refuseReadOnly("delete") {
 		return
 	}
 	ask := &deleteAsk{ents: ents, ti: &TextInput{Placeholder: `type "delete"`}}
@@ -1445,6 +2347,9 @@ func (b *Browser) promptUpload() {
 		b.flash("pick a bucket first", false)
 		return
 	}
+	if b.refuseReadOnly("upload") {
+		return
+	}
 	cwd, _ := os.Getwd()
 	b.promptInput("Upload", "local file path", cwd+string(os.PathSeparator), func(p string) { b.upload(p) })
 }
@@ -1458,31 +2363,40 @@ func (b *Browser) uploadDest() api.XferDest {
 	return api.XferDest{Kind: "remote", Source: b.sourceName(), Dir: b.prefix}
 }
 
+// upload is the desktop's pre-check road: the destination is planned and
+// probed off-loop; a clean destination starts at once, real collisions
+// open the per-file dialog, a transfer too big to pre-check falls back
+// to the whole-transfer question, and a pre-check that failed for a real
+// reason names it — nothing is ever written silently over a collision.
 func (b *Browser) upload(p string) {
+	if b.refuseReadOnly("upload") {
+		return // the seat may have moved while the prompt was open
+	}
 	dest := b.uploadDest()
 	goValue(b.app, func() ([]api.ConflictInfo, error) {
 		return b.svc.CheckConflicts(nil, []string{p}, dest)
 	}, func(cs []api.ConflictInfo, err error) {
-		if err != nil {
+		switch {
+		case errors.Is(err, api.ErrConflictTooManyFiles), errors.Is(err, api.ErrConflictTooManyRows):
+			b.promptConflict("upload", func(policy string) { b.startUpload(p, policy, nil) })
+		case err != nil:
 			b.flash(string(glCross)+" "+err.Error(), false)
-			return
+		case len(cs) > 0:
+			b.promptConflicts(cs, func(_ string, decisions map[string]string) { b.startUpload(p, api.PolicyOverwrite, decisions) })
+		default:
+			b.startUpload(p, api.PolicyOverwrite, nil)
 		}
-		if len(cs) > 0 {
-			b.promptConflict(len(cs), func(policy string) { b.startUpload(p, policy) })
-			return
-		}
-		b.startUpload(p, api.PolicyOverwrite)
 	})
 }
 
-func (b *Browser) startUpload(p, policy string) {
+func (b *Browser) startUpload(p, policy string, decisions map[string]string) {
 	name := path.Base(strings.ReplaceAll(p, "\\", "/"))
 	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
 	b.startJob(string(glUp)+" "+name, func() (string, error) {
 		if isS3 {
-			return b.svc.Upload([]string{p}, bucket, prefix, policy, 0, nil)
+			return b.svc.Upload([]string{p}, bucket, prefix, policy, 0, decisions)
 		}
-		return b.svc.TransferCross(nil, []string{p}, api.XferDest{Kind: "remote", Source: src, Dir: prefix}, policy, 0, false, nil, false)
+		return b.svc.TransferCross(nil, []string{p}, api.XferDest{Kind: "remote", Source: src, Dir: prefix}, policy, 0, false, decisions, false)
 	})
 }
 
@@ -1529,19 +2443,22 @@ func (b *Browser) download(ents []listing.Entry, dir string) {
 	goValue(b.app, func() ([]api.ConflictInfo, error) {
 		return b.svc.CheckConflicts(xi, nil, dest)
 	}, func(cs []api.ConflictInfo, err error) {
-		if err != nil {
+		switch {
+		case errors.Is(err, api.ErrConflictTooManyFiles), errors.Is(err, api.ErrConflictTooManyRows):
+			b.promptConflict("download", func(policy string) { b.startDownload(ents, dir, policy, nil) })
+		case err != nil:
 			b.flash(string(glCross)+" "+err.Error(), false)
-			return
+		case len(cs) > 0:
+			b.promptConflicts(cs, func(_ string, decisions map[string]string) {
+				b.startDownload(ents, dir, api.PolicyOverwrite, decisions)
+			})
+		default:
+			b.startDownload(ents, dir, api.PolicyOverwrite, nil)
 		}
-		if len(cs) > 0 {
-			b.promptConflict(len(cs), func(policy string) { b.startDownload(ents, dir, policy) })
-			return
-		}
-		b.startDownload(ents, dir, api.PolicyOverwrite)
 	})
 }
 
-func (b *Browser) startDownload(ents []listing.Entry, dir, policy string) {
+func (b *Browser) startDownload(ents []listing.Entry, dir, policy string, decisions map[string]string) {
 	label := string(glDown) + " " + ents[0].Name
 	if len(ents) > 1 {
 		label += fmt.Sprintf(" +%d", len(ents)-1)
@@ -1550,23 +2467,33 @@ func (b *Browser) startDownload(ents []listing.Entry, dir, policy string) {
 	b.startJob(label, func() (string, error) {
 		dl, xi := downloadItems(src, bucket, prefix, ents)
 		if isS3 {
-			return b.svc.Download(bucket, dl, dir, policy, 0, nil)
+			return b.svc.Download(bucket, dl, dir, policy, 0, decisions)
 		}
-		return b.svc.TransferCross(xi, nil, api.XferDest{Kind: "local", Dir: dir}, policy, 0, false, nil, false)
+		return b.svc.TransferCross(xi, nil, api.XferDest{Kind: "local", Dir: dir}, policy, 0, false, decisions, false)
 	})
 }
 
-// promptConflict asks the conflict policy once for the whole transfer
-// (per-file decisions are the A2 dialog): Cancel is the safe default,
-// and nothing is ever overwritten silently.
-func (b *Browser) promptConflict(n int, onPolicy func(string)) {
+// ── the conflict dialogs ───────────────────────────────────────────────────
+
+// promptConflict is the whole-transfer fallback (the desktop's classic
+// dialog): asked only when the per-file pre-check could not run — too
+// many files to plan-and-probe. Cancel is the safe default; Skip keeps
+// the occupants, Overwrite replaces them, Rename keeps both.
+func (b *Browser) promptConflict(kind string, onPolicy func(string)) {
+	target := "the destination"
+	switch kind {
+	case "upload":
+		target = b.uploadDest().Dir
+	case "download":
+		target = "the local folder"
+	}
 	d := &Dialog{
-		Title:  "Conflict",
+		Title:  fmt.Sprintf("%s %s %s", kind, glDash, target),
 		Width:  64,
 		Height: 8,
 		Content: func(s *Screen, x, y, w, _ int) {
-			s.Text(x, y+1, truncateFits(fmt.Sprintf("%d item(s) already exist at the destination.", n), w), stWarn())
-			s.Text(x, y+2, "Skip keeps them, Overwrite replaces them, Rename keeps both.", stDim())
+			s.Text(x, y+1, truncateFits("The destination could not be pre-checked (too many files).", w), stWarn())
+			s.Text(x, y+2, "Skip keeps what exists, Overwrite replaces it, Rename keeps both.", stDim())
 		},
 		Buttons: []DialogButton{
 			{Label: "Cancel", Action: func() { b.app.PopModal() }},
@@ -1579,9 +2506,201 @@ func (b *Browser) promptConflict(n int, onPolicy func(string)) {
 	b.app.PushModal(d)
 }
 
+// conflictAsk is the per-file conflict dialog's payload: the rows, each
+// one's action (overwrite by default — the desktop's default), the
+// bulk-selection checks (every row checked), the cursor and the list's
+// fold. Written on the loop goroutine only.
+type conflictAsk struct {
+	cs      []api.ConflictInfo
+	actions []string
+	checked []bool
+	sel     int
+	off     int
+}
+
+// conflictRows is how many file rows the dialog lists at once.
+const conflictRows = 6
+
+// promptConflicts is the desktop's per-file conflict dialog in the
+// terminal's grammar: every colliding file is a row with both sides'
+// size and time and its own action (o overwrite / s skip / r rename on
+// the row under the cursor; O / S / R apply one action to the checked
+// rows; Space toggles the cursor row's check, a toggles them all).
+// Start answers every row's action keyed the way the engine's decision
+// map reads it (the planned destination path) under the overwrite
+// policy — exactly the desktop's { policy: 'overwrite', decisions } —
+// and Cancel, the focused default, starts nothing.
+func (b *Browser) promptConflicts(cs []api.ConflictInfo, onDecide func(policy string, decisions map[string]string)) {
+	ask := &conflictAsk{cs: cs, actions: make([]string, len(cs)), checked: make([]bool, len(cs))}
+	for i := range cs {
+		ask.actions[i], ask.checked[i] = api.PolicyOverwrite, true
+	}
+	d := &Dialog{
+		Title:  fmt.Sprintf("%d file(s) already exist at the destination", len(cs)),
+		Width:  86,
+		Height: conflictRows + 13,
+		Data:   ask,
+		Content: func(s *Screen, x, y, w, h int) {
+			s.Text(x, y+1, "These files already exist at the destination. Choose an action per file,", stWarn())
+			s.Text(x, y+2, "or check rows and apply one action to all of them.", stWarn())
+			s.Text(x, y+3, truncateFits("o/s/r: cursor row's action "+glSep+" O/S/R: checked rows "+glSep+" Space: check "+glSep+" a: all "+glSep+" "+string(glUp)+"/"+string(glDown)+": move", w), stDim())
+			hy := y + 5
+			s.Text(x, hy, "[x]", stDim())
+			s.Text(x+5, hy, "File", stDim())
+			s.Text(x+conflictNameW+5, hy, "Source", stDim())
+			s.Text(x+conflictNameW+conflictSideW+6, hy, "Destination", stDim())
+			s.Text(x+conflictNameW+2*conflictSideW+7, hy, "Action", stDim())
+			s.HLine(x, hy+1, w, glHoriz, Style{Fg: theme.Border})
+			ask.off = clampWindow(ask.off, ask.sel, len(ask.cs), conflictRows)
+			for vi := range min(conflictRows, len(ask.cs)-ask.off) {
+				ri := ask.off + vi
+				if ri < 0 || ri >= len(ask.cs) {
+					break
+				}
+				yy := hy + 2 + vi
+				cf, st := ask.cs[ri], stPlain()
+				if ri == ask.sel {
+					s.FillRect(x, yy, w, 1, stSel())
+					st = stSel()
+				}
+				mark := "[ ]"
+				if ask.checked[ri] {
+					mark = "[x]"
+				}
+				s.Text(x, yy, mark, st)
+				s.Text(x+5, yy, truncateFits(cf.Key, conflictNameW), st)
+				s.Text(x+conflictNameW+5, yy, conflictSide(cf.SrcSize, cf.SrcTime), st)
+				s.Text(x+conflictNameW+conflictSideW+6, yy, conflictSide(cf.DstSize, cf.DstTime), st)
+				ast := st
+				if ask.actions[ri] == api.PolicyOverwrite {
+					ast = Style{Fg: theme.Danger}
+					if ri == ask.sel {
+						ast = Style{Bg: theme.SelBg, Fg: theme.Danger}
+					}
+				}
+				s.Text(x+conflictNameW+2*conflictSideW+7, yy, truncateFits(ask.actions[ri], w-conflictNameW-2*conflictSideW-7), ast)
+			}
+			s.Text(x, hy+2+conflictRows+1, conflictSummary(ask.actions), stPlain())
+		},
+		OnKey: func(k KeyEvent, _ *Dialog) bool {
+			n := len(ask.cs)
+			if k.Key == KeyRune && k.Mod == 0 {
+				switch k.Rune {
+				case 'o', 's', 'r':
+					if ask.sel >= 0 && ask.sel < n {
+						ask.actions[ask.sel] = conflictAction(k.Rune)
+					}
+					return true
+				case 'O', 'S', 'R':
+					act := conflictAction(k.Rune + ('a' - 'A'))
+					for i := range ask.actions {
+						if ask.checked[i] {
+							ask.actions[i] = act
+						}
+					}
+					return true
+				case ' ':
+					if ask.sel >= 0 && ask.sel < n {
+						ask.checked[ask.sel] = !ask.checked[ask.sel]
+					}
+					return true
+				case 'a':
+					all := true
+					for _, c := range ask.checked {
+						if !c {
+							all = false
+						}
+					}
+					for i := range ask.checked {
+						ask.checked[i] = !all
+					}
+					return true
+				}
+			}
+			switch k.Key {
+			case KeyUp:
+				if n > 0 {
+					ask.sel = max(ask.sel-1, 0)
+				}
+				return true
+			case KeyDown:
+				if n > 0 {
+					ask.sel = min(ask.sel+1, n-1)
+				}
+				return true
+			case KeyPgUp:
+				if n > 0 {
+					ask.sel = max(ask.sel-conflictRows, 0)
+				}
+				return true
+			case KeyPgDn:
+				if n > 0 {
+					ask.sel = min(ask.sel+conflictRows, n-1)
+				}
+				return true
+			}
+			return false
+		},
+		Buttons: []DialogButton{
+			{Label: "Cancel", Action: func() { b.app.PopModal() }},
+			{Label: "Start", Style: Style{Fg: theme.Accent}, Action: func() {
+				decisions := make(map[string]string, len(ask.cs))
+				for i, cf := range ask.cs {
+					decisions[cf.DecisionKey] = ask.actions[i]
+				}
+				b.app.PopModal()
+				onDecide(api.PolicyOverwrite, decisions)
+			}},
+		},
+		OnCancel: func() { b.app.PopModal() },
+	}
+	b.app.PushModal(d)
+}
+
+// The conflict dialog's column widths: the file name, and each side's
+// "size  time" cell.
+const (
+	conflictNameW = 28
+	conflictSideW = 20
+)
+
+// conflictAction maps the dialog's key to a policy.
+func conflictAction(r rune) string {
+	switch r {
+	case 'o':
+		return api.PolicyOverwrite
+	case 's':
+		return api.PolicySkip
+	}
+	return api.PolicyRename
+}
+
+// conflictSide is one side of a colliding file: the size and the
+// modification time ("" when the side could not say).
+func conflictSide(size int64, rfc string) string {
+	cell := humanBytes(size)
+	if ts, err := time.Parse(time.RFC3339, rfc); err == nil {
+		cell += " " + ts.Local().Format("01-02 15:04")
+	}
+	return cell
+}
+
+// conflictSummary counts the actions the way the desktop's summary line
+// does: "N overwrite · N skip · N rename".
+func conflictSummary(actions []string) string {
+	n := map[string]int{}
+	for _, a := range actions {
+		n[a]++
+	}
+	return fmt.Sprintf("%d overwrite %s %d skip %s %d rename", n[api.PolicyOverwrite], glSep, n[api.PolicySkip], glSep, n[api.PolicyRename])
+}
+
 func (b *Browser) beginXfer(x *xferRow) {
 	b.xfer = append(b.xfer, x)
 	b.xferOn = true
+	if b.xferSel < 0 {
+		b.xferSel = len(b.xfer) - 1 // nothing selected: the newest row
+	}
 }
 
 // ── verbs: copy and paste (S3 in-account) ────────────────────────────────
@@ -1597,12 +2716,27 @@ func (b *Browser) copyMarked() {
 		return
 	}
 	b.clip = b.clip[:0]
+	b.clipDir = b.prefix
 	for _, e := range ents {
-		b.clip = append(b.clip, clipEntry{bucket: b.bucket, key: objKey(b.prefix, e.Name), name: e.Name})
+		// The desktop's clipboard carries the listing's own keys — a
+		// folder's ends in "/", which is what the into-itself law and
+		// the transfer's IsDir read.
+		k := e.Key
+		if k == "" {
+			k = objKey(b.prefix, e.Name)
+		}
+		if e.IsDir && !strings.HasSuffix(k, "/") {
+			k += "/"
+		}
+		b.clip = append(b.clip, clipEntry{bucket: b.bucket, key: k, name: e.Name})
 	}
 	b.flash(fmt.Sprintf("copied %d "+glDash+" v pastes into this folder", len(b.clip)), true)
 }
 
+// pasteInto copies the clipboard's objects into the seated bucket/prefix
+// through the desktop's pre-check road: the destination is probed
+// first, a clean one pastes at once, collisions open the per-file dialog
+// and its decisions ride CopySelection per destination key.
 func (b *Browser) pasteInto() {
 	if len(b.clip) == 0 {
 		b.flash("nothing copied", false)
@@ -1612,15 +2746,60 @@ func (b *Browser) pasteInto() {
 		b.flash("paste needs an S3 bucket", false)
 		return
 	}
+	if b.refuseReadOnly("paste") {
+		return
+	}
+	// The desktop's two refusals: a same-folder paste is a no-op (it
+	// would spam renames), and a folder cannot be copied into itself or
+	// its own subtree (Explorer rules — intoItself's grammar).
+	normP := func(s string) string { return strings.TrimRight(strings.ReplaceAll(s, "\\", "/"), "/") }
+	if b.clip[0].bucket == b.bucket && normP(b.clipDir) == normP(b.prefix) {
+		b.flash("Source and destination are the same", false)
+		return
+	}
+	d := normP(b.prefix)
+	for _, c := range b.clip {
+		if !strings.HasSuffix(c.key, "/") {
+			continue // files contain nothing
+		}
+		p := normP(c.key)
+		if d == p || strings.HasPrefix(d+"/", p+"/") {
+			b.flash("A folder cannot be moved or copied into itself", false)
+			return
+		}
+	}
 	dstBucket, dstPrefix := b.bucket, b.prefix
 	srcBucket := b.clip[0].bucket
 	keys := make([]string, len(b.clip))
+	items := make([]api.XferItem, len(b.clip))
 	for i, c := range b.clip {
 		keys[i] = c.key
+		items[i] = api.XferItem{Source: "", Bucket: srcBucket, Key: c.key, IsDir: strings.HasSuffix(c.key, "/")}
 	}
-	// CopySelection addresses the view source — the seated one.
+	dest := api.XferDest{Kind: "s3", Source: b.sourceName(), Bucket: dstBucket, Dir: dstPrefix}
+	goValue(b.app, func() ([]api.ConflictInfo, error) {
+		return b.svc.CheckConflicts(items, nil, dest)
+	}, func(cs []api.ConflictInfo, err error) {
+		switch {
+		case errors.Is(err, api.ErrConflictTooManyFiles), errors.Is(err, api.ErrConflictTooManyRows):
+			b.promptConflict("paste", func(policy string) { b.runPaste(srcBucket, keys, dstBucket, dstPrefix, policy, nil) })
+		case err != nil:
+			b.flash(string(glCross)+" "+err.Error(), false)
+		case len(cs) > 0:
+			b.promptConflicts(cs, func(_ string, decisions map[string]string) {
+				b.runPaste(srcBucket, keys, dstBucket, dstPrefix, api.PolicyOverwrite, decisions)
+			})
+		default:
+			b.runPaste(srcBucket, keys, dstBucket, dstPrefix, api.PolicyOverwrite, nil)
+		}
+	})
+}
+
+// runPaste is the paste itself (a worker road; CopySelection addresses
+// the view source — the seated one).
+func (b *Browser) runPaste(srcBucket string, keys []string, dstBucket, dstPrefix, policy string, decisions map[string]string) {
 	goValue(b.app, func() (api.CopyResult, error) {
-		return b.svc.CopySelection(srcBucket, keys, dstBucket, dstPrefix, false, api.PolicyOverwrite, nil)
+		return b.svc.CopySelection(srcBucket, keys, dstBucket, dstPrefix, false, policy, decisions)
 	}, func(res api.CopyResult, err error) {
 		if err != nil {
 			b.fail(err)
@@ -1720,25 +2899,25 @@ func (b *Browser) showProperties() {
 
 func (b *Browser) showHelp() {
 	keys := [][2]string{
-		{"Tab", "switch source rail " + glSwap + " listing"},
-		{"Enter", "open folder / file properties"},
-		{"Backspace", "parent folder"},
-		{"/", "filter"},
-		{":", "command bar"},
-		{"F2", "rename"},
-		{"F7", "new folder"},
-		{"Del", "delete"},
+		{"Tab", "focus: listing " + glSwap + " sources " + glSwap + " panels"},
+		{"Enter / Backspace", "open folder, file properties / parent folder"},
+		{"F1 " + glSep + " / " + glSep + " :", "this key map " + glSep + " filter " + glSep + " command bar"},
+		{"F2 / F7 / Del", "rename / new folder / delete"},
 		{"Space / Ctrl+Click", "mark items"},
-		{"c / v", "copy / paste (S3)"},
+		{"c / v / Ctrl+C", "copy / paste (S3) / copy " + glDash + " Ctrl+C never quits"},
 		{"u / d", "upload / download"},
-		{"F8", "transfers panel"},
-		{"Alt+Enter", "properties"},
+		{"m / F10 / right click", "context menu"},
+		{"F3", "transfers: p pause " + glSep + " x cancel " + glSep + " r retry " + glSep + " C clear"},
+		{"F6", "tasks: x cancel " + glSep + " C clear"},
+		{"F8 / Alt+Enter", "properties " + glDash + " the desktop face's inspector"},
+		{"Ctrl+L / :repaint", "event log drawer / full repaint"},
+		{"Esc", "cancel listing " + glSep + " close " + glSep + " clear filter " + glSep + " unmark"},
 		{"F5 / r", "refresh"},
-		{"Ctrl+C " + glTimes + "2 " + glSep + " Ctrl+Q " + glSep + " :q", "quit"},
+		{"q / Ctrl+Q / :q", "quit " + glDash + " the exit guard asks first"},
 	}
 	d := &Dialog{
 		Title:  "Keys",
-		Width:  54,
+		Width:  78,
 		Height: len(keys) + 6,
 		Content: func(s *Screen, x, y, w, _ int) {
 			for i, r := range keys {
@@ -1805,7 +2984,7 @@ func (b *Browser) runCommand(line string) {
 	}
 	switch fields[0] {
 	case "q", "quit", "exit":
-		b.app.Quit()
+		b.requestQuit() // the exit guard answers first
 	case "cd":
 		if len(fields) < 2 {
 			b.flash("usage: cd s3://bucket/prefix | NAME://dir | sub/dir", false)
@@ -1823,11 +3002,26 @@ func (b *Browser) runCommand(line string) {
 	case "refresh", "r":
 		b.reload()
 	case "sources":
-		b.pane = true
+		b.pane, b.panel = true, panelNone
 	case "xfers":
-		b.xferOn = !b.xferOn
+		b.toggleXfers()
 	case "clear-xfers":
 		b.clearXfers()
+	case "tasks":
+		b.toggleTasks()
+	case "clear-tasks":
+		b.clearTasks()
+	case "log":
+		b.logOn = !b.logOn
+	case "clear-log":
+		b.logs = nil
+		b.flash("event log cleared", true)
+	case "repaint":
+		b.app.Repaint()
+	case "mouse":
+		// S3B_TUI_MOUSE=0 is the boot-time switch; the runtime toggle is
+		// the honest report until it lands.
+		b.flash("mouse tracking is a boot-time setting (S3B_TUI_MOUSE=0)", false)
 	case "import-legacy":
 		b.importLegacy()
 	case "help":
@@ -1840,16 +3034,42 @@ func (b *Browser) runCommand(line string) {
 // clearXfers drops the finished rows from the panel and the service's
 // finished jobs with them (both instant registry operations).
 func (b *Browser) clearXfers() {
+	b.svc.ClearFinishedTransfers(nil)
+	b.dropSettledXfers()
+	if len(b.xfer) == 0 {
+		b.xferOn = false
+	}
+	if b.panel == panelXfer && len(b.xfer) == 0 {
+		b.panel = panelNone
+	}
+}
+
+// dropSettledXfers removes the panel's settled rows (done, failed,
+// canceled) and keeps the live ones.
+func (b *Browser) dropSettledXfers() {
 	kept := b.xfer[:0]
 	for _, x := range b.xfer {
-		if !x.Done && x.Err == "" {
+		if x.live() || x.ID == "" && !x.Done && x.Err == "" {
 			kept = append(kept, x)
 		}
 	}
 	b.xfer = kept
-	b.svc.ClearFinishedTransfers(nil)
+	b.xferSel = min(b.xferSel, len(b.xfer)-1)
+}
+
+// clearTasks drops the finished rows from the tasks panel and the
+// service's finished jobs and tasks with them (ClearFinishedTasks prunes
+// both managers — so the transfer rows whose jobs it dropped go too:
+// a row whose job is gone cannot be retried and would be a dead one).
+func (b *Browser) clearTasks() {
+	b.svc.ClearFinishedTasks(nil)
+	b.dropSettledXfers()
 	if len(b.xfer) == 0 {
-		b.xferOn = false
+		b.xferOn = false // both managers emptied: the transfers panel goes with its rows
+	}
+	b.syncTasks()
+	if len(b.tasks) == 0 && len(b.xfer) == 0 && b.panel == panelTasks {
+		b.panel = panelNone
 	}
 }
 

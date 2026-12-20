@@ -2851,7 +2851,24 @@ async function tuiBattery() {
     send(':import-legacy\r');
   };
 
-  await verify({ id: 'TUI-01', area: 'tui', action: 'Boot face: the empty-rail greeting, :import-legacy seats the store, listing law, frame geometry, the :q exit contract', ds: 'local FS', scenario: 'the terminal face boots over pipes at a fixed geometry from an EMPTY source rail — the desktop face\'s session model, nothing seats silently — with the greeting naming the cure (:import-legacy reads the CLI-era profiles.json) and the build version in the header; the command seats the store\'s sources for the session with its own verdict toast ("session only until saved to a profile file") and dials the sorted-first source: the header carries the source crumb, the Sources rail seats the lab source, the Objects grid lists the seeded world with folders first and humanized sizes (4.0 KiB), the frame oracle reports exactly 100x24, and :q through the command bar exits 0', face: 'TUI' }, async () => {
+  // quitGuarded: every quit key rides the exit guard — the imported
+  // sources are session-only (unsaved until a profile file saves them),
+  // so :q asks "Exit s3b" naming what the session stands to lose (a row
+  // that still has a transfer in flight hears that rung first), Cancel
+  // is the focused default, and Tab (Exit anyway) + Enter quits. TUI-01
+  // and TUI-15 pin the dialog's text and its Cancel default; the other
+  // rows ride it.
+  const quitGuarded = async (send, waitNext, waitForExit) => {
+    send(':q\r');
+    const g = await waitNext((fr) => tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'Exit anyway?'), 'the exit guard');
+    need(tuiHas(g, 'Cancel') && tuiHas(g, 'Exit anyway'), 'the exit guard must offer Cancel and Exit anyway: ' + (g.lines || []).join(' / ').slice(0, 200));
+    send('\t\r');
+    const code = await waitForExit();
+    need(code === 0, ':q (Exit anyway) must exit 0, got ' + code);
+    return code;
+  };
+
+  await verify({ id: 'TUI-01', area: 'tui', action: 'Boot face: the empty-rail greeting, :import-legacy seats the store, listing law, frame geometry, the exit guard on :q', ds: 'local FS', scenario: 'the terminal face boots over pipes at a fixed geometry from an EMPTY source rail — the desktop face\'s session model, nothing seats silently — with the greeting naming the cure (:import-legacy reads the CLI-era profiles.json) and the build version in the header; the command seats the store\'s sources for the session with its own verdict toast ("session only until saved to a profile file") and dials the sorted-first source: the header carries the source crumb, the Sources rail seats the lab source, the Objects grid lists the seeded world with folders first and humanized sizes (4.0 KiB), the frame oracle reports exactly 100x24, :q asks through the exit guard (the imported sources are unsaved session sources — the dialog names them, Cancel is the focused default and Enter alone keeps the session), and Tab (Exit anyway) + Enter exits 0', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
       // the empty-rail law: no source seats silently — the greeting
       // names the cure and the store it reads
@@ -2875,10 +2892,21 @@ async function tuiBattery() {
       need(rows[0].includes('docs'), 'folders must sort first: ' + rows[0]);
       const beta = rows.find((x) => x.includes('beta.bin'));
       need(/4\.0 KiB/.test(beta), 'sizes must be humanized: ' + beta);
+      // the exit guard: the session's imported sources are unsaved, so
+      // :q asks — the dialog names the rung, Cancel is focused (Enter
+      // alone keeps the session) and Tab (Exit anyway) + Enter quits
       send(':q\r');
+      const guard = await waitNext((fr) => tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'Exit anyway?'), 'the exit guard');
+      need(/\d+ session source\(s\) are unsaved/.test((guard.lines || []).join('\n')), 'the guard must name the unsaved session sources: ' + (guard.lines || []).join(' / ').slice(0, 200));
+      need(tuiHas(guard, 'Cancel') && tuiHas(guard, 'Exit anyway'), 'the exit guard must offer Cancel and Exit anyway');
+      send('\r'); // Enter rides the focused Cancel — the session stays
+      await waitNext((fr) => !tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'beta.bin'), 'Cancel keeping the session');
+      send(':q\r');
+      await waitNext((fr) => tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'Exit anyway?'), 'the exit guard again');
+      send('\t\r'); // Tab -> Exit anyway
       const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
-      return 'frame 100x24, crumb+version header, folders-first listing, humanized sizes, :q exits 0';
+      need(code === 0, ':q (Exit anyway) must exit 0, got ' + code);
+      return 'frame 100x24, crumb+version header, folders-first listing, humanized sizes, the exit guard asks and Cancel keeps the session, :q exits 0';
     });
   });
 
@@ -2924,9 +2952,7 @@ async function tuiBattery() {
       await waitNext((fr) => orderOk(fr, ['beta.bin', 'gamma.md', 'alpha.txt']), 'the big-first sort');
       send('\x1b[<0;' + (at.x + 1) + ';' + (at.y + 1) + 'M');
       await waitNext((fr) => orderOk(fr, ['alpha.txt', 'gamma.md', 'beta.bin']), 'the ascending flip');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'live filter, committed title echo, Esc restore, both sort directions by mouse';
     });
   });
@@ -2965,14 +2991,12 @@ async function tuiBattery() {
       const gone = await waitNext((fr) => !tuiHas(fr, 'renamed.txt'), 'the listing without the victim');
       need(tuiHas(gone, 'deleted'), 'delete must toast success');
       need(!fs.existsSync(path.join(world, 'renamed.txt')), 'Delete must remove the file from disk');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'mkdir on disk, rename round-trip with bytes, honest Cancel, real Delete';
     });
   });
 
-  await verify({ id: 'TUI-05', area: 'tui', action: 'Transfers: upload and download round-trip with the live transfers panel', ds: 'local FS', scenario: 'u opens the upload prompt (prefilled with the cwd, Ctrl+U clears it), the typed local path uploads with the transfers panel showing the row, the file lands in the source with its exact bytes, F8 hides the panel; d on the uploaded row downloads to a typed directory and the bytes round-trip exactly', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-05', area: 'tui', action: 'Transfers: upload and download round-trip with the live transfers panel', ds: 'local FS', scenario: 'u opens the upload prompt (prefilled with the cwd, Ctrl+U clears it), the typed local path uploads with the transfers panel showing the row, the file lands in the source with its exact bytes, F3 hides the panel; d on the uploaded row downloads to a typed directory and the bytes round-trip exactly', face: 'TUI' }, async () => {
     const payload = 'tui-upload-payload-42';
     const up = path.join(ART, 'tui-up-source.txt');
     await writeFile(up, payload);
@@ -2990,7 +3014,7 @@ async function tuiBattery() {
       const landed = await waitFor(() => fs.existsSync(path.join(world, 'tui-up-source.txt')), 8000, 'the uploaded file on disk');
       const got = await readFile(path.join(world, 'tui-up-source.txt'), 'utf8');
       need(landed && got === payload, 'the uploaded bytes must match');
-      send('\x1b[19~'); // F8 hides the panel
+      send('\x1bOR'); // F3 hides the panel
       await waitNext((fr) => !tuiHas(fr, 'Transfers'), 'the panel hidden');
       send('\x1b[B\x1b[B\x1b[B\x1b[B'); // walk to up-source.txt (last row)
       send('d');
@@ -3000,10 +3024,12 @@ async function tuiBattery() {
       await waitFor(() => fs.existsSync(path.join(dl, 'tui-up-source.txt')), 8000, 'the downloaded file on disk');
       const rt = await readFile(path.join(dl, 'tui-up-source.txt'), 'utf8');
       need(rt === payload, 'the download round trip must preserve bytes');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
-      return 'upload lands with exact bytes, panel shows then hides, download round-trips';
+      // both rows settle done before the exit — the guard then asks only
+      // about the session's sources (a running transfer is its first rung)
+      send('\x1bOR'); // F3 brings the panel back
+      await waitNext((fr) => tuiHas(fr, 'Transfers') && (fr.lines || []).filter((l) => l.includes('done')).length >= 2, 'both transfer rows done');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'upload lands with exact bytes, panel shows then hides, download round-trips, both rows settle done';
     });
   });
 
@@ -3022,9 +3048,7 @@ async function tuiBattery() {
       send('\r'); // Cancel
       await waitNext((fr) => !tuiHas(fr, 'Delete 2 item(s)?'), 'the dialog closed');
       need(fs.existsSync(path.join(world, 'beta.bin')) && fs.existsSync(path.join(world, 'gamma.md')), 'Cancel must keep both files on disk');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'Ctrl+click marks over pipes, the count dialog speaks two, Cancel is honest';
     });
   });
@@ -3046,9 +3070,7 @@ async function tuiBattery() {
       send('\x1b');
       await sleep(60);
       await waitNext((fr) => !tuiHas(fr, 'Keys'), 'the help modal closed');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'Alt+Enter properties, F1 help map, lone-Esc closes both';
     });
   });
@@ -3151,9 +3173,7 @@ async function tuiBattery() {
       await waitFor(() => fs.existsSync(path.join(dl, 'seed.txt')), 8000, 'the downloaded object on disk');
       const rt = await readFile(path.join(dl, 'seed.txt'), 'utf8');
       need(rt === payload, 'the S3 download round trip must preserve bytes');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'buckets-as-folders dial, bucket seating, ETag properties, byte-exact download';
     });
   });
@@ -3164,14 +3184,12 @@ async function tuiBattery() {
       const f = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'docs'), 'the boot listing');
       need((f.lines[0] || '').includes('lab'), 'header must carry the source crumb: ' + f.lines[0]);
       need((f.lines[0] || '').includes(VERSION), 'header must carry the build version: ' + f.lines[0]);
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'the flag boots the same terminal face (crumb + version header), :q exits 0';
     }, ['--new-instance']);
   });
 
-  await verify({ id: 'TUI-10', area: 'tui', action: 'S3 mutations from the terminal: :sources dial, u upload, c/v copy-paste', ds: 'S3 (MinIO)', scenario: 'the seat TUI-08 only reads, now writing through it: :sources focuses the rail and the double-click dials the S3 source into its bucket list, the bucket and the tui/ prefix seat; u uploads a local file into the seated prefix with its exact bytes (the transfers panel shows the row, F8 hides it); c copies the uploaded row, Backspace climbs to the bucket root, v pastes the twin there — both keys verified through the CLI face on its own connection', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-10', area: 'tui', action: 'S3 mutations from the terminal: :sources dial, u upload, c/v copy-paste', ds: 'S3 (MinIO)', scenario: 'the seat TUI-08 only reads, now writing through it: :sources focuses the rail and the double-click dials the S3 source into its bucket list, the bucket and the tui/ prefix seat; u uploads a local file into the seated prefix with its exact bytes (the transfers panel shows the row, F3 hides it); c copies the uploaded row, Backspace climbs to the bucket root, v pastes the twin there — both keys verified through the CLI face on its own connection', face: 'TUI' }, async () => {
     // seed: idempotent — TUI-08 usually owns tuis3, a solo run gets it here
     let r = await cli(['source', 'list'], { cfg, nokeyring: true });
     if (!r.out.includes('tuis3')) {
@@ -3248,7 +3266,7 @@ async function tuiBattery() {
       send('\x15');
       send(up + '\r');
       await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt'), 'the uploaded row or panel');
-      send('\x1b[19~'); // F8 hides the transfers panel
+      send('\x1bOR'); // F3 hides the transfers panel
       const upf = await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt') && !tuiHas(fr, 'Transfers'), 'the row with the panel hidden');
       let urow = null;
       for (let y = 0; y < (upf.lines || []).length; y++) {
@@ -3272,9 +3290,7 @@ async function tuiBattery() {
       send('/tui-s3-up');
       await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt'), 'the pasted twin filtered into view');
       send('\r'); // Enter commits the filter closed
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'upload lands into the seated prefix, copy-paste lands the twin at the bucket root';
     });
     // the CLI face on its own connection is the oracle for both writes
@@ -3295,7 +3311,7 @@ async function tuiBattery() {
       await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
       // the panel law: it only draws over real transfer rows (xferOn AND
-      // rows present) — seed one upload first, F8 hides it, then :xfers
+      // rows present) — seed one upload first, F3 hides it, then :xfers
       // must bring it back and put it away again: the verb rides the
       // same state the key does
       const up = path.join(ART, 'tui-xfers-seed.txt');
@@ -3305,8 +3321,8 @@ async function tuiBattery() {
       send('\x15');
       send(up + '\r');
       await waitNext((fr) => tuiHas(fr, 'Transfers'), 'the panel carrying the seeded row');
-      send('\x1b[19~'); // F8 hides it
-      await waitNext((fr) => !tuiHas(fr, 'Transfers'), 'F8 hides the panel');
+      send('\x1bOR'); // F3 hides it
+      await waitNext((fr) => !tuiHas(fr, 'Transfers'), 'F3 hides the panel');
       send(':xfers\r');
       await waitNext((fr) => tuiHas(fr, 'Transfers'), ':xfers brings the panel back');
       send(':xfers\r');
@@ -3325,9 +3341,7 @@ async function tuiBattery() {
       await writeFile(path.join(world, 'outside.txt'), 'written outside the app\n');
       send('r');
       await waitNext((fr) => tuiHas(fr, 'outside.txt'), 'the externally written file re-listed');
-      send(':q\r');
-      const code = await waitForExit();
-      need(code === 0, ':q must exit 0, got ' + code);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'panel verbs toggle, the map answers, unknown verbs flash their cure, the listing re-lists the outside world';
     });
   });
@@ -3407,9 +3421,7 @@ async function tuiBattery() {
         await waitFor(() => fs.existsSync(path.join(dl, 'seed.bin')), 15000, 'the downloaded file on disk');
         const got = await readFile(path.join(dl, 'seed.bin'));
         need(got.equals(payload), 'the FTP download round trip must preserve bytes');
-        send(':q\r');
-        const code = await waitForExit();
-        need(code === 0, ':q must exit 0, got ' + code);
+        await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
         return 'live FTP dial, properties without a faked ETag, byte-exact download';
       });
       return verdict;
@@ -3484,9 +3496,7 @@ async function tuiBattery() {
         send('\x1b[<0;' + (drow.x + 1) + ';' + (drow.y + 1) + 'M'); // select the new folder
         send('\r'); // Enter descends the selected folder
         await waitNext((fr) => (fr.lines[0] || '').includes(D), 'the descent crumb');
-        send(':q\r');
-        const code = await waitForExit();
-        need(code === 0, ':q must exit 0, got ' + code);
+        await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
         return 'F7 lands the directory, Space marks the set, the marked-set download answers both files';
       });
       const fa = await readFile(path.join(world, FA));
@@ -3613,9 +3623,7 @@ async function tuiBattery() {
         await waitFor(() => fs.existsSync(path.join(dl, RN)), 15000, 'the downloaded file on disk');
         const got = await readFile(path.join(dl, RN));
         need(got.equals(payload), 'the SFTP download round trip must preserve bytes');
-        send(':q\r');
-        const code = await waitForExit();
-        need(code === 0, ':q must exit 0, got ' + code);
+        await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
         return 'live SFTP dial, properties without a faked ETag, F2 rename write, byte-exact download';
       });
       // the CLI twin proves the rename landed on the wire: the new name
@@ -3633,6 +3641,109 @@ async function tuiBattery() {
       await cli(['source', 'remove', 'sftp-tui'], { cfg, nokeyring: true }).catch(() => {});
       await rm(path.join(world, BOOT), { force: true });
     }
+  });
+
+  await verify({ id: 'TUI-15', area: 'tui', action: 'Exit guard: q, Ctrl+Q and :q ask the same question; Enter rides Cancel, Esc declines, Tab + Enter exits', ds: 'local FS', scenario: 'with the session\'s imported sources unsaved, every quit key — q, Ctrl+Q, :q — opens the same "Exit s3b" dialog naming what stands to be lost ("N session source(s) are unsaved") with Cancel focused: Enter alone keeps the session, Esc declines the same way, the face still answers after two declines (a filter narrows and clears), and only Tab (Exit anyway) + Enter quits 0 — a session is never left by one keystroke. The rung above this one — a transfer still in flight, named with its progress, Exit anyway quitting and the teardown canceling the job — is pinned hermetically by TestExitGuardRunningJob (a held wire)', face: 'TUI' }, async () => {
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      const guard = async (via, what) => {
+        send(via);
+        const g = await waitNext((fr) => tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'Exit anyway?'), 'the exit guard via ' + what);
+        need(/session source\(s\) are unsaved/.test((g.lines || []).join('\n')), 'the guard must name the unsaved session sources: ' + (g.lines || []).join(' / ').slice(0, 200));
+        need(tuiHas(g, 'Cancel') && tuiHas(g, 'Exit anyway'), 'the guard must offer Cancel and Exit anyway');
+      };
+      await guard('q', 'q');
+      send('\r'); // Enter rides the focused Cancel
+      await waitNext((fr) => !tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'beta.bin'), 'Cancel keeping the session');
+      await guard('\x11', 'Ctrl+Q');
+      send('\x1b'); // Esc declines
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Exit s3b') && tuiHas(fr, 'beta.bin'), 'Esc keeping the session');
+      // the face still answers after two declines
+      send('/beta');
+      await waitNext((fr) => tuiHas(fr, 'beta.bin') && !tuiHas(fr, 'gamma.md'), 'the filter narrowing after the declines');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => tuiHas(fr, 'gamma.md'), 'the filter cleared');
+      await guard(':q\r', ':q');
+      send('\t\r'); // Tab -> Exit anyway
+      const code = await waitForExit();
+      need(code === 0, 'Exit anyway must exit 0, got ' + code);
+      return 'q / Ctrl+Q / :q ask the same guard naming the unsaved sources, Enter and Esc keep the session, Tab + Enter exits 0';
+    });
+  });
+
+  await verify({ id: 'TUI-16', area: 'tui', action: 'Keymap parity: Ctrl+C is Copy and never quits — ten presses leave the session up', ds: 'local FS', scenario: 'the desktop face\'s grammar in the terminal: Ctrl+C copies the selection, so the terminal habit "Ctrl+C to quit" never leaves the session — on the local source (copy is the S3 in-account family) every press answers the honest refusal toast "copy needs an S3 bucket" and the face keeps listing; ten presses later the face still answers a filter, and the exit goes through the guard. The S3 leg — Ctrl+C seats the marked rows on the clipboard — is pinned hermetically by TestCtrlCNeverQuits', face: 'TUI' }, async () => {
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      for (let i = 1; i <= 10; i++) {
+        send('\x03');
+        await waitNext((fr) => tuiHas(fr, 'copy needs an S3 bucket'), 'the Ctrl+C refusal #' + i);
+      }
+      send('/beta');
+      await waitNext((fr) => tuiHas(fr, 'beta.bin') && !tuiHas(fr, 'gamma.md'), 'the face alive after ten Ctrl+C');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => tuiHas(fr, 'gamma.md'), 'the filter cleared');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'ten Ctrl+C presses refuse the copy and never quit; the exit goes through the guard';
+    });
+  });
+
+  await verify({ id: 'TUI-17', area: 'tui', action: 'Event log drawer and the repaint verb: Ctrl+L / :log toggle the drawer, :clear-log empties it, :repaint redraws whole', ds: 'local FS', scenario: ':mkdir writes a line in the service\'s event log; Ctrl+L opens the Event log drawer with that line newest at the bottom, Ctrl+L closes it, :log opens it again, :clear-log empties the lines while the drawer stays (its verdict toast replaces the mkdir\'s), and :repaint forces the full redraw the desktop face\'s Ctrl+L used to mean — the header, the listing and the drawer come back on one frame', face: 'TUI' }, async () => {
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      send(':mkdir logged\r');
+      await waitNext((fr) => tuiHas(fr, 'logged') && tuiHas(fr, 'created'), 'the mkdir verdict');
+      send('\x0c'); // Ctrl+L opens the drawer
+      const open = await waitNext((fr) => tuiHas(fr, 'Event log'), 'the drawer open');
+      need(tuiHas(open, 'created'), 'the drawer must carry the service\'s line: ' + (open.lines || []).join(' / ').slice(0, 300));
+      send('\x0c');
+      await waitNext((fr) => !tuiHas(fr, 'Event log'), 'the drawer closed');
+      send(':log\r');
+      await waitNext((fr) => tuiHas(fr, 'Event log'), ':log opens the drawer');
+      send(':clear-log\r');
+      await waitNext((fr) => tuiHas(fr, 'Event log') && !tuiHas(fr, 'created') && tuiHas(fr, 'cleared'), 'the emptied drawer');
+      send(':repaint\r');
+      const rp = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'Event log') && (fr.lines[0] || '').includes('lab') && tuiHas(fr, 'Sources'), 'the full repaint');
+      need(rp.w === 100 && rp.h === 24, 'repaint geometry ' + rp.w + 'x' + rp.h + ' != 100x24');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'Ctrl+L and :log toggle the drawer over the service\'s line, :clear-log empties it, :repaint redraws the whole frame';
+    });
+  });
+
+  await verify({ id: 'TUI-18', area: 'tui', action: 'Tasks panel: F6 and :tasks toggle it over the merged task list, :clear-tasks drops the finished rows from both managers', ds: 'local FS', scenario: 'a real upload seeds a job; once its transfers row reads done, F6 opens the Tasks panel carrying that job as a row (the desktop face\'s merged Running tasks list — a finished job stays listed until cleared), F6 closes it, :tasks opens it again, and :clear-tasks drops the finished job from both managers — the transfers panel goes with its last row at once and the emptied tasks panel closes on :tasks (running work such as the re-list a landing job triggers is never touched). The Tab cycle (listing → sources → transfers → tasks) and the panel\'s x / C verbs on a live job are pinned hermetically by TestTasksPanelVerbs and TestTransferPanelVerbs', face: 'TUI' }, async () => {
+    const up = path.join(ART, 'tui-tasks-seed.txt');
+    await writeFile(up, 'tui-tasks-seed-44');
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      send('u');
+      await waitNext((fr) => tuiHas(fr, 'Upload'), 'the upload prompt');
+      send('\x15');
+      send(up + '\r');
+      await waitNext((fr) => tuiHas(fr, 'Transfers') && tuiHas(fr, 'tui-tasks-seed.txt') && tuiHas(fr, 'done'), 'the upload row done');
+      send('\x1b[17~'); // F6
+      await waitNext((fr) => tuiHas(fr, 'Tasks') && tuiHas(fr, 'tui-tasks-seed.txt'), 'the tasks panel carrying the job');
+      send('\x1b[17~');
+      await waitNext((fr) => !tuiHas(fr, 'Tasks'), 'F6 closes the panel');
+      send(':tasks\r');
+      await waitNext((fr) => tuiHas(fr, 'Tasks'), ':tasks opens the panel');
+      send(':clear-tasks\r');
+      // both managers drop the finished job: the transfers panel goes with
+      // its last row at once; the tasks panel empties (a live re-list the
+      // landing upload triggered may still be a running row for a moment —
+      // the clear never touches running work) and :tasks closes it
+      await waitNext((fr) => !tuiHas(fr, 'Transfers') && tuiHas(fr, 'beta.bin'), 'the transfers panel gone with its rows');
+      send(':tasks\r');
+      const gone = await waitNext((fr) => !tuiHas(fr, 'Tasks') && !tuiHas(fr, 'Transfers') && tuiHas(fr, 'beta.bin'), 'both panels closed');
+      need(gone.w === 100 && gone.h === 24, 'geometry ' + gone.w + 'x' + gone.h + ' != 100x24');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'F6 / :tasks toggle the tasks panel over the finished job, :clear-tasks drops it from both managers';
+    });
   });
 }
 

@@ -29,7 +29,7 @@ operator needs to trust what the terminal shows.
 | open the browser | `s3b tui` (or `s3b` on the headless build) |
 | seat the CLI-era store's sources | `:import-legacy` — reads `profiles.json`, seats every source for this session and tells you so; save them to a profile file to keep them |
 | learn the keys | `F1` — the key map dialog; `:help` opens the same |
-| leave | `q`, `Ctrl+Q` or `:q` (twice `Ctrl+C`) |
+| leave | `q`, `Ctrl+Q` or `:q` — a session with work in flight asks first (*Cancel* is the default; §3) |
 | drive it from a script | `S3B_TUI_SIZE=WxH` fixes the geometry, `S3B_TUI_FRAMES=<path>` writes every frame as JSON lines |
 | force a look | `S3B_TUI_ASCII=1` / `S3B_TUI_UTF8=1` pick the glyph set, `S3B_TUI_MOUSE=0` keeps mouse tracking off |
 
@@ -82,10 +82,15 @@ handed to one of the worker roads:
 The closure reads no face state: the seat's facts (source, bucket,
 prefix, the selection) are snapshotted into locals on the loop before
 the road is taken. The few service calls the loop makes directly are
-the **instant allow-list** — registry reads and by-token cancels that
-never block: `ActiveTransfers`, `ListSources`, `SetViewSource`,
-`CancelList`, `ClearFinishedTransfers`. `Startup` and `Shutdown` run
-before the loop starts and after it ends, on the boot goroutine.
+the **instant allow-list** — registry reads, registry flags and
+by-token cancels that never block: `ActiveTransfers`, `ListSources`,
+`SetViewSource`, `CancelList`, `ClearFinishedTransfers`, `RunningTasks`,
+`ClearFinishedTasks`, `PauseTransfer`, `ResumeTransfer`, `CancelTransfer`,
+`CancelTask`, and the exit ladder's two (`ExitBusyReason` reads
+in-memory state only; `ConfirmExit` releases the guard — the desktop
+shell it would also ask is nil under the terminal). `Startup` and
+`Shutdown` run before the loop starts and after it ends, on the boot
+goroutine.
 
 The law is pinned at the source level by `TestLoopLaw`
 (`internal/tui/looplaw_test.go`), an AST walk over every non-test file
@@ -185,18 +190,86 @@ The key map is the dialog `F1` opens (and the table in the usage guide's
 | `mkdir NAME` | new folder in the seat |
 | `rm` | the delete confirmation for the selection |
 | `refresh` · `r` | re-list the seat |
-| `sources` | toggle the source rail |
-| `xfers` | toggle the transfers panel |
-| `clear-xfers` | drop the finished rows (and the service's finished jobs with them) |
+| `sources` | focus the source rail |
+| `xfers` | toggle the transfers panel (`F3`) |
+| `clear-xfers` | drop the finished transfer rows (and the service's finished jobs with them) |
+| `tasks` | toggle the tasks panel (`F6`) |
+| `clear-tasks` | drop the finished task and transfer rows (the service's finished jobs and tasks with them) |
+| `log` | toggle the event log drawer (`Ctrl+L`) |
+| `clear-log` | empty the log ring |
+| `repaint` | paint every cell again (a torn frame, a stray line from a background job) |
+| `mouse` | says that mouse tracking is a boot-time setting (`S3B_TUI_MOUSE=0`) |
 | `import-legacy` | seat the CLI-era `profiles.json` sources for this session |
 | `help` | the key map |
-| `q` · `quit` · `exit` | leave |
+| `q` · `quit` · `exit` | leave — through the exit guard |
 
 Every write verb asks first with the selection named and the object
 and folder counts the service counted — never a number the face
 guessed. Delete refuses while its count is still running and refuses
 the unarmed press; `Esc` on the count cancels the delete before it
 starts.
+
+**The exit guard.** `q`, `Ctrl+Q` and `:q` are one road: the service's
+exit ladder answers first (`ExitBusyReason` — an instant read of the
+registries: running transfers, running tasks, dirty editors, an unsaved
+profile file, unsaved sources, active shares). A clean session quits
+now. A busy one gets the desktop's own dialog — the reason ("2 transfer
+job(s) still running: …"), the question *Exit anyway?* and two answers:
+**Cancel**, focused, so `Enter` and `Esc` both keep the session and the
+work; **Exit anyway**, which releases the guard, and the bounded
+`Shutdown` in `Teardown` cancels and closes whatever is still running —
+nothing keeps writing after the face is gone. `Ctrl+C` is never a quit
+key in this face: it is **Copy**, the desktop's grammar (`c`), and
+hammering it on a local source only earns the refusal toast.
+
+**The Esc ladder.** Each `Esc` dismisses the one thing that is on, the
+thing in motion first: a listing in flight is canceled by token (the
+rows that already landed stay — a streamed page is truth — and a
+listing that had not landed leaves an honest empty grid under its
+crumb), then the log drawer closes, a focused panel releases its focus,
+the filter clears, and last the marks go.
+
+**The bottom panels.** `F3` opens the transfers panel mirrored from the
+service's job registry — every job with its label, bytes, speed and a
+tail that reads `✓ done`, `✗ failed`, `✗ canceled` or a percentage (a
+paused job says so). With the panel focused: `↑`/`↓`/`PgUp`/`PgDn`/
+`Home`/`End` move, `Enter`/`Space`/`p` pause or resume the selected job,
+`x` cancels it (a live job only — a settled row answers "… is not
+running"), `r` retries a failed job's items, `C` or `Del` clears the
+finished rows. A new transfer brings a hidden panel back; a landing job
+re-lists the view once. `F6` opens the tasks panel — the merged
+snapshot of every job and every tracked engine task (a listing, a
+search, a remote walk): `x` cancels, `C` clears the finished rows (both
+registries — a transfer row whose job is gone would be a dead one).
+Clearing the last row closes the transfers panel and releases a focused
+tasks panel's keys; a panel a resize squeezed off the screen never
+swallows them.
+
+**The conflict policy.** Before a transfer starts, the face runs the
+service's pre-check (`CheckConflicts`) and answers the way the desktop
+does. Colliding files open the **per-file dialog**: one row per file
+with the source's and the destination's size and time, every row
+checked with *overwrite* as its action (the desktop's default); `o`/`s`/`r`
+set the cursor row's action, `O`/`S`/`R` apply one action to the checked
+rows, `Space` toggles the cursor row's check and `a` toggles them all.
+*Start* answers the decisions under the overwrite policy — exactly the
+desktop's `{ policy: 'overwrite', decisions }` — and *Cancel*, the focused
+default, starts nothing. When the pre-check cannot run (more files than
+the plan or row caps allow), the **whole-transfer fallback** asks for one
+policy for the job: *Cancel* (focused), *Skip*, *Overwrite*, *Rename*. A
+pre-check that failed for a real reason is never dressed up as a cap:
+its error is shown and nothing starts. `pkg/api` pins the cap sentinels
+(`TestCheckConflictsCaps`).
+
+**Read-only mounts and honest failures.** On a read-only source every
+write affordance rests: the verb refuses before a prompt opens, with
+the source named ("lab is read-only — upload refused") — the service
+refuses the write anyway, and the face refusing first is the desktop's
+law: no prompt that cannot end well. A verb that fails says so in the
+toast and the event log, and re-lists once (a verb that failed midway
+may have changed the view); a paste runs the same pre-check as an
+upload (the into-itself law included) and a refused paste never reaches
+the wire.
 
 **Marks and the selection.** `Space` (or Ctrl+Click) marks rows; the
 write verbs act on the marked rows, and when nothing is marked they act
@@ -228,12 +301,25 @@ runs all three:
   the stale-seq guard, filter and sort, verbs with honest cancels, the
   count-then-act delete ladder against a fake S3 with the wire's own
   `?delete` bodies as the oracle, the conflict dialog's button order);
+  `safety_test.go` pins the safety core, one twin per guard — the exit
+  guard on a real job in flight (every quit key asks, *Cancel* is the
+  default, Esc keeps the session and the job, *Exit anyway* quits and
+  the teardown cancels the job, its staged partial gone), Ctrl+C never
+  quits, a read-only source resting every write affordance, the transfer
+  and tasks panels' verbs on live work (pause and resume, cancel, retry,
+  clear finished), Esc canceling a listing in flight, a byte-exact round
+  trip through the fake S3, the paste pre-check with its refusals, and
+  the log drawer's commands; `widgets_test.go` pins the dialog law every
+  guard rides (a fresh dialog focuses its first button, Tab / Backtab /
+  ← / → walk, Enter takes the focused one, Esc cancels);
   `bridge_test.go` pins the service bridge (the job snapshot's
   projection into the panel, the clipboard seam with its OSC 52 bytes,
   the editor handoff end to end with this test binary standing in as
   `$EDITOR`, the log ring, the listing stream's page grammar, the
   snapshot law); `looplaw_test.go` pins the loop law; `etiquette_test.go`
-  and `signals_unix_test.go` pin the terminal etiquette;
+  (including every chrome state — the panels, the conflict dialogs, the
+  exit guard — pure ASCII under the ASCII glyph set) and
+  `signals_unix_test.go` pin the terminal etiquette;
   `term_other_test.go` pins the stdin wrapper's ownership law (fd 0 is
   wrapped in one pollable `*os.File` per process — a per-boot wrapper's
   finalizer would close whichever descriptor inherited the number);
@@ -246,7 +332,13 @@ runs all three:
   starts with `:import-legacy` (the rig's `seatLegacy`); a row that
   bursts keys at the face waits for the frame that shows the face is
   ready for them (a fast listing shares the verdict's own flush, and
-  the delete button is unarmed until the count lands).
+  the delete button is unarmed until the count lands). Every quit is
+  the exit guard's (`quitGuarded`: `:q` → the dialog → Tab → Enter),
+  because a row's session sources are unsaved by construction; the
+  guard's own grammar is walked on a real job by its hermetic twin and
+  in the battery's `TUI-15…18` (the guard on every quit key with Enter
+  and Esc keeping the session, Ctrl+C ×10 on a local source, the log
+  drawer's commands, the tasks panel on a live upload).
 - **The static build check** (`scripts/static-check.sh`, CI) proves the
   contract at the build level: six cgo-off cross-builds, statically
   linked ELF, and a boot/quit session inside `alpine` and

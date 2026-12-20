@@ -39,6 +39,14 @@ var instantCalls = map[string]string{
 	"ListSources":            "registry read",
 	"CancelList":             "cancels the listing stream by token",
 	"ClearFinishedTransfers": "registry prune",
+	"ExitBusyReason":         "the exit ladder reads in-memory state only",
+	"ConfirmExit":            "sets the exit flag (the desktop shell is nil under the TUI)",
+	"RunningTasks":           "jobs + tasks registry snapshot",
+	"PauseTransfer":          "registry flag + log line",
+	"ResumeTransfer":         "registry flag + log line",
+	"CancelTransfer":         "by-id cancel of a registered job",
+	"CancelTask":             "by-id cancel of a job, task, search or listing stream",
+	"ClearFinishedTasks":     "prunes both registries",
 }
 
 // The worker roads and the position of the argument that carries the

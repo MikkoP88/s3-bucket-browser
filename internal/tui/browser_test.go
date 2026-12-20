@@ -546,9 +546,11 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	if FindText(lines, "Transfers") < 0 || FindText(lines, "up-source.txt") < 0 {
 		t.Fatal("transfers panel must show the finished upload")
 	}
-	app.handle(KeyEvent{Key: KeyF8})
+	// F3 hides the transfers panel (F8 is the desktop's inspector key —
+	// it opens the properties of the selected row instead).
+	app.handle(KeyEvent{Key: KeyF3})
 	if FindText(draw(t, app, b), "Transfers") >= 0 {
-		t.Fatal("F8 must hide the transfers panel")
+		t.Fatal("F3 must hide the transfers panel")
 	}
 
 	// ── download: the round trip returns the exact bytes ──────────────
@@ -591,8 +593,16 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 		t.Fatalf("paste with an empty clipboard must refuse, got %q ok=%v", b.toast, b.toastOk)
 	}
 
-	// ── Alt+Enter properties ──────────────────────────────────────────
+	// ── F8 and Alt+Enter: the inspector's facts ───────────────────────
 	walkTo(t, app, b, "gamma.md")
+	app.handle(KeyEvent{Key: KeyF8})
+	if m := app.TopModal(); m == nil || m.Title != "Properties" {
+		t.Fatalf("F8 must open Properties, got %+v", app.TopModal())
+	}
+	app.handle(KeyEvent{Key: KeyEsc})
+	if app.TopModal() != nil {
+		t.Fatal("Esc must dismiss the properties modal")
+	}
 	app.handle(KeyEvent{Key: KeyEnter, Mod: ModAlt})
 	if m := app.TopModal(); m == nil || m.Title != "Properties" {
 		t.Fatalf("Alt+Enter must open Properties, got %+v", app.TopModal())
@@ -611,8 +621,11 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	if m := app.TopModal(); m == nil || m.Title != "Keys" {
 		t.Fatalf("F1 must open Keys, got %+v", app.TopModal())
 	}
-	if FindText(draw(t, app, b), "switch source rail") < 0 {
-		t.Fatal("help modal missing its key map")
+	lines = draw(t, app, b)
+	for _, want := range []string{"focus: listing", "Ctrl+C never quits", "exit guard asks first", "event log drawer"} {
+		if FindText(lines, want) < 0 {
+			t.Fatalf("help modal missing %q: %v", want, lines)
+		}
 	}
 	app.handle(KeyEvent{Key: KeyEsc})
 	if app.TopModal() != nil {
@@ -626,12 +639,46 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 		t.Fatalf("MsgError must warn, got %q ok=%v", b.toast, b.toastOk)
 	}
 
-	// ── :q closes the loop ────────────────────────────────────────────
+	// ── :q asks first — the exit guard ────────────────────────────────
+	// The local source is session-only (unsaved), so the ladder speaks
+	// and the dialog names it; Cancel is the default button (Enter lands
+	// on it) and keeps the loop alive, Tab + Enter takes Exit anyway.
 	enterCommand(t, app, "q")
+	m := app.TopModal()
+	if m == nil || m.Title != "Exit s3b" {
+		t.Fatalf(":q with an unsaved source must open the exit guard, got %+v", m)
+	}
+	if got := strings.Join(buttonLabels(m), ","); got != "Cancel,Exit anyway" {
+		t.Fatalf("exit guard button order wrong: %q", got)
+	}
+	if lines = draw(t, app, b); FindText(lines, "1 session source(s) are unsaved") < 0 || FindText(lines, "Exit anyway?") < 0 {
+		t.Fatalf("exit guard must name the reason: %v", lines)
+	}
+	app.handle(KeyEvent{Key: KeyEnter})
+	if app.TopModal() != nil {
+		t.Fatal("Enter on the exit guard must land on Cancel and dismiss it")
+	}
+	select {
+	case <-app.quit:
+		t.Fatal("Cancel must keep the loop alive")
+	default:
+	}
+	// q, Ctrl+Q and :q all ride the same guard.
+	app.handle(key('q'))
+	if app.TopModal() == nil || app.TopModal().Title != "Exit s3b" {
+		t.Fatal("q must ride the exit guard too")
+	}
+	app.handle(KeyEvent{Key: KeyEsc})
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'q', Mod: ModCtrl})
+	if app.TopModal() == nil || app.TopModal().Title != "Exit s3b" {
+		t.Fatal("Ctrl+Q must ride the exit guard too")
+	}
+	app.handle(KeyEvent{Key: KeyTab})   // focus → Exit anyway
+	app.handle(KeyEvent{Key: KeyEnter}) // the only typed road to a busy exit
 	select {
 	case <-app.quit:
 	default:
-		t.Fatal(":q must quit the app")
+		t.Fatal("Exit anyway must quit the app")
 	}
 }
 
@@ -1251,10 +1298,14 @@ func TestDeleteCountThenAct(t *testing.T) {
 	}
 }
 
-// TestTransferConflictPolicy pins the conflict ladder on a real local
-// engine: a destination that already exists is never overwritten
-// silently — Cancel is the safe default, Skip keeps the occupant,
-// Overwrite replaces it, Rename keeps both.
+// TestTransferConflictPolicy pins the desktop's per-file conflict dialog
+// on a real local engine: a destination that already exists is never
+// overwritten silently — the dialog lists every collision with both
+// sides' facts and every row checked, Cancel is the safe default, o/s/r
+// answer the row under the cursor, O/S/R answer the checked rows, and
+// Start carries every row's decision to the wire (the occupant stays
+// on skip, is replaced on overwrite, is kept beside the newcomer on
+// rename).
 func TestTransferConflictPolicy(t *testing.T) {
 	app, b, _, root := newLocalBrowser(t)
 	src := t.TempDir()
@@ -1263,16 +1314,32 @@ func TestTransferConflictPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	occupant := filepath.Join(root, "alpha.txt")
+	const one = "1 file(s) already exist at the destination"
 
-	// Cancel: the safe default — nothing moves. The conflict verdict
-	// lands off-loop, so every leg waits for the dialog before keying.
-	b.upload(p)
-	m := waitModal(t, app, "Conflict")
-	if got := strings.Join(buttonLabels(m), ","); got != "Cancel,Skip,Overwrite,Rename" {
-		t.Fatalf("the conflict ladder must be Cancel / Skip / Overwrite / Rename, got %s", got)
+	// pick opens the dialog for p and answers it with the keys typed,
+	// then Start (one Tab past the focused Cancel).
+	pick := func(keys ...KeyEvent) {
+		waitModal(t, app, one)
+		for _, k := range keys {
+			app.handle(k)
+		}
+		app.handle(KeyEvent{Key: KeyTab})
+		app.handle(KeyEvent{Key: KeyEnter})
 	}
-	if lines := draw(t, app, b); FindText(lines, "1 item(s) already exist at the destination.") < 0 {
-		t.Fatalf("the conflict dialog must name the count: %q", lines)
+
+	// Cancel: the safe default (the first button, where Enter lands) —
+	// nothing moves. The conflict verdict lands off-loop, so every leg
+	// waits for the dialog before keying.
+	b.upload(p)
+	m := waitModal(t, app, one)
+	if got := strings.Join(buttonLabels(m), ","); got != "Cancel,Start" {
+		t.Fatalf("the per-file conflict dialog is Cancel / Start, got %s", got)
+	}
+	lines := draw(t, app, b)
+	for _, want := range []string{"These files already exist at the destination", "alpha.txt", "[x]", "overwrite", "9 B", "12 B", "1 overwrite " + glSep + " 0 skip " + glSep + " 0 rename"} {
+		if FindText(lines, want) < 0 {
+			t.Fatalf("conflict dialog missing %q: %q", want, lines)
+		}
 	}
 	app.handle(KeyEvent{Key: KeyEnter}) // Cancel
 	if app.TopModal() != nil || len(b.xfer) != 0 {
@@ -1283,53 +1350,96 @@ func TestTransferConflictPolicy(t *testing.T) {
 		t.Fatalf("Cancel must leave the occupant intact, got %q", data)
 	}
 
-	// pickConflict answers the dialog with the button `tabs` Tab presses
-	// away from the focused default (Cancel).
-	pickConflict := func(tabs int) {
-		waitModal(t, app, "Conflict")
-		for range tabs {
-			app.handle(KeyEvent{Key: KeyTab})
-		}
-		app.handle(KeyEvent{Key: KeyEnter})
-	}
-
-	// Skip: the transfer runs and keeps the occupant.
+	// s on the cursor row: skip — the transfer runs and keeps the occupant.
 	b.upload(p)
-	pickConflict(1) // → Skip
+	pick(key('s'))
+	if lines = draw(t, app, b); FindText(lines, "0 overwrite "+glSep+" 1 skip") >= 0 {
+		t.Fatal("the dialog must be closed once Start fired")
+	}
 	x := waitXfer(t, app, b, 0)
 	if x.Err != "" || !x.Done {
 		t.Fatalf("a skipped transfer still settles, got %+v", x)
 	}
 	waitRows(t, app, b, 4)
 	if data, _ := os.ReadFile(occupant); string(data) != strings.Repeat("x", 12) {
-		t.Fatalf("Skip must keep the occupant, got %q", data)
+		t.Fatalf("skip must keep the occupant, got %q", data)
 	}
 
-	// Overwrite: the only road that replaces.
+	// o: the only road that replaces.
 	b.upload(p)
-	pickConflict(2) // → Overwrite
+	pick(key('o'))
 	x = waitXfer(t, app, b, 1)
 	if x.Err != "" || !x.Done {
 		t.Fatalf("overwrite transfer verdict wrong: %+v", x)
 	}
 	waitRows(t, app, b, 4)
 	if data, _ := os.ReadFile(occupant); string(data) != "REPLACED!" {
-		t.Fatalf("Overwrite must replace the occupant, got %q", data)
+		t.Fatalf("overwrite must replace the occupant, got %q", data)
 	}
 
-	// Rename: both stay.
+	// r: both stay.
 	b.upload(p)
-	pickConflict(3) // → Rename
+	pick(key('r'))
 	x = waitXfer(t, app, b, 2)
 	if x.Err != "" || !x.Done {
 		t.Fatalf("rename transfer verdict wrong: %+v", x)
 	}
 	waitRows(t, app, b, 5)
 	if data, _ := os.ReadFile(occupant); string(data) != "REPLACED!" {
-		t.Fatalf("Rename must keep the occupant, got %q", data)
+		t.Fatalf("rename must keep the occupant, got %q", data)
 	}
-	names := rowNames(b)
-	if n := strings.Count(names, "alpha"); n != 2 {
-		t.Fatalf("Rename must land a second alpha row, got %s", names)
+	if n := strings.Count(rowNames(b), "alpha"); n != 2 {
+		t.Fatalf("rename must land a second alpha row, got %s", rowNames(b))
+	}
+
+	// Two collisions in one transfer: the capitals answer the checked
+	// rows in bulk, the lowercase keys only the row under the cursor,
+	// and each row's decision rides the wire on its own key.
+	for _, name := range []string{"a.txt", "b.txt"} {
+		if err := os.MkdirAll(filepath.Join(root, "pair"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(src, "pair"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "pair", name), []byte("OLD-"+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(src, "pair", name), []byte("NEW-"+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.upload(filepath.Join(src, "pair"))
+	const two = "2 file(s) already exist at the destination"
+	if m = waitModal(t, app, two); m.focusBtn != 0 || strings.Join(buttonLabels(m), ",") != "Cancel,Start" {
+		t.Fatalf("the conflict dialog's default must be Cancel (Enter alone starts nothing): focus=%d buttons=%v", m.focusBtn, buttonLabels(m))
+	}
+	lines = draw(t, app, b)
+	for _, want := range []string{"pair/a.txt", "pair/b.txt", "2 overwrite " + glSep + " 0 skip " + glSep + " 0 rename"} {
+		if FindText(lines, want) < 0 {
+			t.Fatalf("two-row conflict dialog missing %q: %q", want, lines)
+		}
+	}
+	app.handle(key('S')) // every checked row → skip
+	if lines = draw(t, app, b); FindText(lines, "0 overwrite "+glSep+" 2 skip "+glSep+" 0 rename") < 0 {
+		t.Fatalf("S must apply skip to the checked rows: %q", lines)
+	}
+	app.handle(KeyEvent{Key: KeyDown}) // cursor → b.txt
+	app.handle(key('o'))               // only that row → overwrite
+	if lines = draw(t, app, b); FindText(lines, "1 overwrite "+glSep+" 1 skip "+glSep+" 0 rename") < 0 {
+		t.Fatalf("o must answer the cursor row alone: %q", lines)
+	}
+	app.handle(KeyEvent{Key: KeyTab})
+	app.handle(KeyEvent{Key: KeyEnter})
+	x = waitXfer(t, app, b, 3)
+	if x.Err != "" || !x.Done {
+		t.Fatalf("two-row transfer verdict wrong: %+v", x)
+	}
+	waitRows(t, app, b, 6)
+	if data, _ := os.ReadFile(filepath.Join(root, "pair", "a.txt")); string(data) != "OLD-a.txt" {
+		t.Fatalf("the skipped row must keep its occupant, got %q", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "pair", "b.txt")); string(data) != "NEW-b.txt" {
+		t.Fatalf("the overwrite row must be replaced, got %q", data)
 	}
 }

@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -163,6 +165,75 @@ func TestCheckConflictsLocalDest(t *testing.T) {
 	}
 	if got := read(t, dstPath); got != "old" {
 		t.Fatalf("local skip overwrote: %q", got)
+	}
+}
+
+// The pre-check's caps answer with their own sentinels, so a face can
+// tell "too big to pre-check — ask for a whole-transfer policy" from a
+// pre-check that failed for a real reason (which no policy cures): the
+// message text is unchanged, errors.Is names the cap, and a capped
+// check still parks its plan for the follow-up start.
+func TestCheckConflictsCaps(t *testing.T) {
+	a := newTestApp(t)
+	a.Startup(context.Background())
+
+	srcRoot, dstRoot := t.TempDir(), t.TempDir()
+	if err := a.SaveSource(profile.Source{Name: "src", Type: profile.TypeLocal, LocalRoot: srcRoot}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SaveSource(profile.Source{Name: "dst", Type: profile.TypeLocal, LocalRoot: dstRoot}); err != nil {
+		t.Fatal(err)
+	}
+	write := func(root, name string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A directory of one file over the plan cap: the walk is finished
+	// (the memo holds the plan) and the cap refuses before any probe.
+	if err := os.MkdirAll(filepath.Join(srcRoot, "bulk"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range conflictMaxFiles + 1 {
+		write(filepath.Join(srcRoot, "bulk"), fmt.Sprintf("f%04d.txt", i))
+	}
+	dst := XferDest{Kind: "remote", Source: "dst", Dir: "/"}
+	dir := []XferItem{{Source: "src", Key: "/bulk", IsDir: true}}
+	_, err := a.CheckConflicts(dir, nil, dst)
+	if !errors.Is(err, ErrConflictTooManyFiles) {
+		t.Fatalf("over the plan cap: err = %v, want ErrConflictTooManyFiles", err)
+	}
+	if err == nil || err.Error() != fmt.Sprintf("too many files to pre-check (%d)", conflictMaxFiles+1) {
+		t.Fatalf("the cap's message text must stay as it was, got %v", err)
+	}
+	if _, ok := a.planMemo.take(xferPlanKey(dir, nil, dst)); !ok {
+		t.Fatal("a capped pre-check must still hand its finished plan to the follow-up start")
+	}
+
+	// Every planned file occupied, one row over the row cap: the list
+	// cannot carry per-file decisions and the cap says so.
+	for i := range conflictMaxRows + 1 {
+		write(srcRoot, fmt.Sprintf("c%04d.txt", i))
+		write(dstRoot, fmt.Sprintf("c%04d.txt", i))
+	}
+	items := make([]XferItem, 0, conflictMaxRows+1)
+	for i := range conflictMaxRows + 1 {
+		items = append(items, XferItem{Source: "src", Key: fmt.Sprintf("/c%04d.txt", i)})
+	}
+	_, err = a.CheckConflicts(items, nil, dst)
+	if !errors.Is(err, ErrConflictTooManyRows) {
+		t.Fatalf("over the row cap: err = %v, want ErrConflictTooManyRows", err)
+	}
+
+	// Exactly at the row cap the list is complete and honest.
+	_, err = a.CheckConflicts(items[:conflictMaxRows], nil, dst)
+	if err != nil {
+		t.Fatalf("at the row cap the pre-check must succeed, got %v", err)
+	}
+	// A real failure (an unknown destination source) is never a cap.
+	_, err = a.CheckConflicts(items[:1], nil, XferDest{Kind: "remote", Source: "nowhere", Dir: "/"})
+	if err == nil || errors.Is(err, ErrConflictTooManyFiles) || errors.Is(err, ErrConflictTooManyRows) {
+		t.Fatalf("an unknown destination must fail for its own reason, got %v", err)
 	}
 }
 

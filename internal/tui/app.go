@@ -30,9 +30,12 @@ type App struct {
 	modals []*Dialog
 	menu   *Menu
 
-	ctrlCAt time.Time // first Ctrl+C press (double-press quits)
+	// OnQuitRequest is the face's quit guard: Ctrl+Q asks it first, and a
+	// face that seats one (the browser's exit ladder — running transfers,
+	// unsaved work) either quits or shows its own confirmation. Unset, the
+	// key quits directly.
+	OnQuitRequest func()
 
-	OnQuitHint func()               // face paints "Ctrl+C again to quit"
 	onPasteTgt func() pasteReceiver // face answers "who gets pasted text now"
 
 	dirty  bool
@@ -635,28 +638,20 @@ func (a *App) handleMouseChain(m MouseEvent) bool {
 	return false
 }
 
-// appKey is the global grammar: Ctrl+C twice quits, Ctrl+Q quits now,
-// Ctrl+L repaints, Ctrl+Z suspends (unix: raw mode keeps ISIG off, so
-// the suspend key arrives here and is emulated).
+// appKey is the toolkit's own grammar, reached only when no modal, menu
+// or face claimed the key: Ctrl+Q quits (through the face's guard when
+// one is seated — the browser's exit ladder), Ctrl+Z suspends (unix: raw
+// mode keeps ISIG off, so the suspend key arrives here and is emulated).
+// Ctrl+C is NOT a quit key here: the desktop face's Copy verb owns it,
+// and a terminal habit of "hammer Ctrl+C until it dies" must never end a
+// session that has work in flight.
 func (a *App) appKey(k KeyEvent) bool {
 	if k.Key == KeyRune && k.Rune == 'q' && k.Mod == ModCtrl {
-		a.Quit()
-		return true
-	}
-	if k.Key == KeyRune && k.Rune == 'c' && k.Mod == ModCtrl {
-		now := time.Now()
-		if now.Sub(a.ctrlCAt) < 1500*time.Millisecond {
+		if a.OnQuitRequest != nil {
+			a.OnQuitRequest()
+		} else {
 			a.Quit()
-			return true
 		}
-		a.ctrlCAt = now
-		if a.OnQuitHint != nil {
-			a.OnQuitHint()
-		}
-		return true
-	}
-	if k.Key == KeyRune && k.Rune == 'l' && k.Mod == ModCtrl {
-		a.screen.Invalidate() // forces a full repaint
 		return true
 	}
 	if k.Key == KeyRune && k.Rune == 'z' && k.Mod == ModCtrl && a.canSuspend() {
@@ -664,6 +659,18 @@ func (a *App) appKey(k KeyEvent) bool {
 		return true
 	}
 	return false
+}
+
+// Repaint forgets what the terminal last showed so the next loop pass
+// redraws everything: the damage diff is dropped and the dirty flag
+// raised, so a torn or stale frame (a program that wrote over the alt
+// screen, a stray line a background job printed) heals even when no
+// event is queued. The :repaint command — the desktop's Ctrl+L, which
+// this face spends on the event log drawer; the loop repaints in full
+// on its own after a suspend or a resize.
+func (a *App) Repaint() {
+	a.screen.Invalidate()
+	a.dirty = true
 }
 
 // resizeRoot stretches the root to the full screen.

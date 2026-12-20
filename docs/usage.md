@@ -1259,8 +1259,9 @@ the rail) dials a source; Tab walks between rail and listing; the
 crumb line names the seat. The listing is folders-first with
 humanized sizes; `/` starts a live filter; `:` opens the command
 bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
-`mkdir NAME`, `rm`, `sources`, `xfers`, `clear-xfers`,
-`import-legacy`, `help`, `q`).
+`mkdir NAME`, `rm`, `sources`, `xfers`, `clear-xfers`, `tasks`,
+`clear-tasks`, `log`, `clear-log`, `repaint`, `import-legacy`,
+`help`, `q`).
 
 | Key | Does |
 | --- | --- |
@@ -1268,19 +1269,31 @@ bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
 | Backspace | parent folder |
 | `/` · `:` | live filter · command bar |
 | F2 · F7 · Del | rename · new folder · delete (confirmed) |
-| `u` · `d` | upload · download (F8 shows the live transfers panel) |
-| `c` · `v` | copy · paste (S3) |
+| `u` · `d` | upload · download (F3 the live transfers panel: p pause, x cancel, r retry, C clear; F6 the tasks panel) |
+| `c` · `v` · Ctrl+C | copy · paste (S3) · copy — Ctrl+C never quits |
 | Space · Ctrl+Click | mark items |
-| Alt+Enter · F1 | properties · key map |
+| F8 · Alt+Enter · F1 | properties (the inspector) · properties · key map |
 | F5 · `r` · Tab | refresh · refresh · rail ↔ listing |
-| Ctrl+L | full repaint (a torn frame, a stray line from a background job) |
+| Esc | cancel a listing in flight · close · clear the filter · unmark |
+| Ctrl+L · `:repaint` | event log drawer · full repaint (a torn frame, a stray line from a background job) |
 | Ctrl+Z | suspend to the shell (unix; `fg` returns and repaints) |
-| Ctrl+C ×2 · Ctrl+Q · `:q` | quit |
+| `q` · Ctrl+Q · `:q` | quit — the exit guard asks first when work is in flight (*Cancel* is the default) |
 
 Marked items are what the write verbs act on; with nothing marked,
 the selected row acts. A refresh keeps the marked batch, a view change
 drops it. `d` asks for a destination folder that must already exist —
 each file lands in it under its own name.
+
+Quitting is guarded the way the desktop's is: `q`, Ctrl+Q and `:q` all
+ask first when a transfer, a task, an editor session or an unsaved
+source is live — the dialog names what is running, *Cancel* is the
+default (Enter and Esc both keep the session), and *Exit anyway* ends
+the session with the teardown canceling and closing whatever is still
+running. Ctrl+C is Copy, never quit. Colliding files at a destination
+open the same per-file conflict dialog the GUI opens (overwrite / skip
+/ rename per file, or one action for the checked rows; Cancel starts
+nothing), and a read-only source refuses every write verb before a
+prompt opens.
 
 The mouse drives everything the keyboard does: click to select,
 double-click to open, Ctrl+Click to mark, wheel to scroll, and a
