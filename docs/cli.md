@@ -3142,7 +3142,8 @@ Interactive terminal UI (keyboard + mouse browser)
 
 Launch the interactive terminal face: a source rail beside the current listing,
 rename, delete, new folder, upload and download with live progress, properties,
-a '/' filter and a ':' command bar — the GUI's grammar in the terminal.
+a '/' filter and a ':' command bar — the GUI's grammar in the terminal,
+on the GUI's service (every guard and ladder, one implementation).
 Mouse and keyboard both drive it; works over SSH and in any modern terminal.
 Press F1 inside for the key map.
 
