@@ -24,7 +24,7 @@ Works on every platform Go does. Cross-compile freely — a Linux build
 needs no GUI libraries on the build host either (`CGO_ENABLED=0
 GOOS=linux go build -tags server …` builds clean on a Windows laptop).
 Stamp the version like any other flavor (`-ldflags "-X
-main.version=1.2.0-beta.3"`, see [build.md](build.md#version-stamping))
+main.version=0.3.0-beta.4"`, see [build.md](build.md#version-stamping))
 or `s3b version` reports a dev version.
 
 ## Run

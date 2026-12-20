@@ -126,7 +126,7 @@ lives in a browser tab.
 `0.2.0-dev`:
 
 ```bash
-go build -tags production -ldflags "-X main.version=1.1.0" -o s3b ./cmd/s3b
+go build -tags production -ldflags "-X main.version=0.4.0" -o s3b ./cmd/s3b
 ```
 
 CI stamps the git tag without its leading `v`; strip it yourself or

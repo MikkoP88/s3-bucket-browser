@@ -60,6 +60,17 @@ MinIO — `scripts/start-minio.sh` fetches the pinned GitHub-release
 binary (no Docker, no account) — and it never touches your real
 profile store.
 
+## Versioning
+
+The project is in beta, so every version is `0.MINOR.PATCH[-beta.N]`: MINOR
+carries breaking changes, PATCH carries fixes, every `-beta` cut is
+published as a pre-release (the Release workflow passes `--prerelease` for
+any tag with a pre-release suffix), and `1.0.0` is reserved for the day the
+product leaves beta. The whole line was renumbered to this scheme on
+2026-12-20 — the [CHANGELOG](CHANGELOG.md) header carries the policy and the
+was/is map. A tag is never moved: a broken beta is followed by the next
+beta.
+
 ## Cutting a release
 
 Releases are tag-driven: pushing a `v*` tag runs
@@ -84,11 +95,11 @@ report (**no report, no release**):
 
 ```bash
 git checkout main && git pull              # the commit CI will build
-node scripts/verify.mjs --release v1.2.3   # full gate, tag-stamped build;
-                                           # writes docs/verification/v1.2.3/<os>-<arch>/
+node scripts/verify.mjs --release v0.4.0-beta.2   # full gate, tag-stamped build;
+                                                  # writes docs/verification/v0.4.0-beta.2/<os>-<arch>/
 git add docs/verification                  # commit the evidence…
-git commit -m "test: verification report for v1.2.3" && git push
-git tag v1.2.3 && git push origin v1.2.3   # …then tag (the tag must contain the report)
+git commit -m "test: verification report for v0.4.0-beta.2" && git push
+git tag v0.4.0-beta.2 && git push origin v0.4.0-beta.2   # …then tag (the tag must contain the report)
 ```
 
 `--release` stamps `main.version` exactly as CI does (the tag without the

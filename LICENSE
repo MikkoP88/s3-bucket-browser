@@ -136,8 +136,9 @@ purpose.
 NOTICES
 --------------------------------------------------------------------------------
 
-1. Versions of this Software up to and including v1.0.0 were released
-   under the MIT License. MIT terms continue to apply to those
+1. Versions of this Software up to and including v0.1.0 (the release
+   published as v1.0.0, before the 2026-12-20 renumbering to 0.x) were
+   released under the MIT License. MIT terms continue to apply to those
    releases and to anyone who received them under MIT.
 
 2. Portions of this software are derived from s3-bucket-tester

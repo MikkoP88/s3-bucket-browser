@@ -54,7 +54,7 @@ const SRVLOG = path.join(ART, 'server.log');
 // this walk: verify.mjs stamps its own build and passes S3B_EXPECT_VERSION so
 // the GetVersion round-trip asserts the REAL stamp (release runs stamp the
 // tag). Standalone runs fall back to the dev-stamp default.
-const VERSION = process.env.S3B_EXPECT_VERSION || 'v1.1.0-beta.14-9-wails3';
+const VERSION = process.env.S3B_EXPECT_VERSION || '0.3.0-beta.4';
 
 const arg = (k) => { const i = process.argv.indexOf(`--${k}`); return i >= 0 ? process.argv[i + 1] : null; };
 const HEADED = process.argv.includes('--headed');

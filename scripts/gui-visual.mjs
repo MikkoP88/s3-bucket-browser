@@ -881,7 +881,7 @@ function shim() {
   };
 
   const H = {
-    GetVersion: () => '1.1.0-beta.13',
+    GetVersion: () => '0.3.0-beta.4',
     GetLicenseState: () => ({ required: false }), // shim world: no setup phase
     ListSources: () => JSON.parse(JSON.stringify(world.sources)),
     // the universal address ladder both path editors submit to — the

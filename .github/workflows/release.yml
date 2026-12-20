@@ -327,11 +327,17 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           NOTES=$(printf '## Verification\n\n[Verification report for %s](%s) — the full action-verification gate ran on the tagged commit: %s.' "$TAG" "$REPORT_URL" "$VERIFIED")
+          # A pre-release suffix (-beta.N, -rc.N) publishes as a pre-release;
+          # a bare 0.MINOR.PATCH tag publishes as a normal release.
+          case "$TAG" in
+            *-*) PRE="--prerelease" ;;
+            *) PRE="" ;;
+          esac
           # Idempotent: create the release, or — if it already exists
           # (re-pushed/moved tag) — refresh its assets in place.
           if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
           else
             gh release create "$TAG" dist/* --repo "${GITHUB_REPOSITORY}" \
-              --title "s3b $TAG" --generate-notes --notes "$NOTES"
+              --title "s3b $TAG" --generate-notes --notes "$NOTES" $PRE
           fi

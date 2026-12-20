@@ -4,6 +4,22 @@ All notable changes to S3 Bucket Browser are documented here. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions
 follow [Semantic Versioning](https://semver.org/).
 
+**Versioning policy (since 2026-12-20):** the project is in beta, so every
+version is `0.MINOR.PATCH[-beta.N]` — MINOR carries breaking changes, PATCH
+carries fixes, every `-beta` release is published as a pre-release, and
+`1.0.0` is reserved for the day the product leaves beta. The whole line was
+renumbered to this scheme on 2026-12-20, labels only: the tagged commits,
+the release assets and their checksums are exactly as published (a binary
+cut before the change self-reports the old string), and every verification
+report keeps the directory name it was cut under.
+
+| Was | Is |
+|---|---|
+| 1.0.0 (2026-09-09, the MIT era; no release page) | 0.1.0 |
+| 1.1.0-beta.N (N = 1 … 21) | 0.2.0-beta.N |
+| 1.2.0-beta.N (N = 1 … 4) | 0.3.0-beta.N |
+| — | 0.4.0-beta.1: the CLI command set is dropped and the terminal UI becomes the first-class command-line face |
+
 ## [Unreleased]
 
 ### Added
@@ -12,13 +28,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The whole release line moves to `0.MINOR.PATCH[-beta.N]`.** Every tag and GitHub release from 1.0.0 through 1.2.0-beta.4 is relabeled to the scheme in the table under the header (1.0.0 → 0.1.0, 1.1.0-beta.N → 0.2.0-beta.N, 1.2.0-beta.N → 0.3.0-beta.N) on 2026-12-20 — a label change only: the tagged commits, the release assets and their `SHA256SUMS` are exactly as published, binaries cut before the change self-report the old string, and every report directory under `docs/verification/` keeps the name it was cut under (the index there carries the same map, and each relabeled release notes the name it was published under). Every `-beta` release is flagged pre-release from here on — the Release workflow passes `--prerelease` for any tag carrying a pre-release suffix, and the earlier betas were flagged by hand — so no release carries the "Latest" badge until the first stable cut. The next cut, the CLI drop with the terminal UI as the first-class command-line face, is `0.4.0-beta.1`.
+
 - **Below 40 columns × 8 rows the terminal face draws one message instead of a torn layout.** `Browser.TooSmall` reports the floor, `Draw` answers `terminal too small` / `need at least 40x8`, and the new `App.compose` lays no menu or modal over it (the loop paints the same composition the rig reads, pinned); at 40×8 the face lays out again. Previously the chrome was drawn into whatever cells the terminal had and every open modal painted over the result.
 
 ### Fixed
 
 - **A malformed `S3B_TUI_SIZE` no longer panics at boot.** `100`, `abc`, `100x` or `x5` reached a slice index without a separator and crashed the face before it drew a frame; the override is parsed defensively now, and a malformed value or one below the 20×5 automation floor (`0x0`, `19x5`, `20x4`) is simply ignored — the real terminal size stands, never a crash.
 
-## [1.2.0-beta.4] — 2026-10-23
+## [0.3.0-beta.4] — 2026-10-23
 
 ### Changed
 
@@ -1285,7 +1303,7 @@ README names the face beside the GUI.
   end to end — an engine whose Open lies exactly the way a
   truncated FTP stream does fails the cross-transfer with the
   verdict while the destination stays empty.
-## [1.2.0-beta.3] — 2026-10-07
+## [0.3.0-beta.3] — 2026-10-07
 
 ### Added
 
@@ -1616,7 +1634,7 @@ README names the face beside the GUI.
   inside one span, plus the classifier case that turns that verdict
   into a redial.
 
-## [1.2.0-beta.2] — 2026-10-06
+## [0.3.0-beta.2] — 2026-10-06
 
 ### Changed
 
@@ -1690,7 +1708,7 @@ README names the face beside the GUI.
   walked, and the next row's first binding crashed the battery on
   the dead view.
 
-## [1.2.0-beta.1] — 2026-10-05
+## [0.3.0-beta.1] — 2026-10-05
 
 ### Added
 
@@ -2421,7 +2439,7 @@ build stay multi-instance.
   window alike), while the full Search window keeps its changeable
   list, arrow and all.
 
-## [1.1.0-beta.21] — 2026-09-27
+## [0.2.0-beta.21] — 2026-09-27
 
 ### Fixed
 
@@ -2489,7 +2507,7 @@ build stay multi-instance.
   path-hierarchy rows. CI now logs in to quay.io for the MinIO
   fixtures (anonymous pulls are refused upstream).
 
-## [1.1.0-beta.20] — 2026-09-26
+## [0.2.0-beta.20] — 2026-09-26
 
 ### Changed
 
@@ -2505,7 +2523,7 @@ build stay multi-instance.
   macOS path is documented end to end — Xcode toolchain through
   notarization.
 
-## [1.1.0-beta.19] — 2026-09-26
+## [0.2.0-beta.19] — 2026-09-26
 
 ### Added
 
@@ -2531,10 +2549,10 @@ build stay multi-instance.
 ### Removed
 
 - **macOS builds — withdrawn from every release and from the pipeline.**
-  The dmg images the releases shipped through v1.1.0-beta.18 carried
+  The dmg images the releases shipped through v0.2.0-beta.18 carried
   non-functional apps: every darwin asset is deleted from the existing
   releases (each SHA256SUMS regenerated without them) and the darwin
-  job is gone from the release workflow — v1.1.0-beta.19 onward ships
+  job is gone from the release workflow — v0.2.0-beta.19 onward ships
   Windows and Linux only. macOS stays build-from-source (the README
   keeps the recipe, marked experimental), with no support guarantees
   while the verification fleet has no Mac.
@@ -2684,7 +2702,7 @@ build stay multi-instance.
   profile a full run would have seeded), and the scp:// shorthand is
   part of the permanently verified source set (CLI-X-01).
 
-## [1.1.0-beta.18] — 2026-09-24
+## [0.2.0-beta.18] — 2026-09-24
 
 ### Added
 
@@ -3280,7 +3298,7 @@ build stay multi-instance.
   opposite it on the right (the compact small-text button that used to
   float above the list is gone), with the hidden-row count beside it.
 
-## [1.1.0-beta.17] — 2026-09-21
+## [0.2.0-beta.17] — 2026-09-21
 
 ### Added
 
@@ -3290,7 +3308,7 @@ build stay multi-instance.
 
 - **One-pass data-source migration can no longer collide on the same nanosecond ID.** Windows' coarse clock could mint two migrated sources with the same ID, and `sources/<id>/secret`/`token` share one keyring slot — the second silently overwrote the first's credentials. Source IDs now carry a crypto-random suffix, with collision re-rolls (`pkg/core/profile/source.go`).
 
-## [1.1.0-beta.14] — 2026-09-18
+## [0.2.0-beta.14] — 2026-09-18
 
 ### Added
 
@@ -3489,7 +3507,7 @@ build stay multi-instance.
   macOS 26 runner: both arches now carry `LC_BUILD_VERSION minos 12.0
   sdk 26.5`, built clean; supported range is macOS 12 Monterey through
   26 Tahoe on Intel and Apple Silicon. Affected: every release up to and
-  including v1.1.0-beta.13.
+  including v0.2.0-beta.13.
 - **Drag out of the window killed the webview — nothing ever dropped.**
   The OLE `DoDragDrop` modal loop must run on the app's UI thread, the
   one that owns the windows and pumps their messages; the drag-out
@@ -3596,7 +3614,7 @@ build stay multi-instance.
   keys. Stale build binaries at the repo root (pre-release `s3b`,
   `s3b.exe`, `s3b.exe~`) cleaned from the working tree.
 
-## [1.1.0-beta.13] — 2026-09-17
+## [0.2.0-beta.13] — 2026-09-17
 
 Copy/paste reliability release: copying files in Windows File Explorer and
 pasting into the app now actually works. The app clipboard never expired,
@@ -3670,7 +3688,7 @@ still happens fails loudly instead of forever.
   end-to-end test that spawns a real orphan named
   `msedgewebview2.exe` and watches the sweep reap it.
 
-## [1.1.0-beta.12] — 2026-09-16
+## [0.2.0-beta.12] — 2026-09-16
 
 Security and presentation release: the opt-in Secure Storage mode for
 multi-user hosts, a full dependency refresh, and a documentation
@@ -3744,7 +3762,7 @@ screen.
   2026-09-16 (S3 Browser 13.5.7, MSP360 Explorer pricing, the MinIO
   console repository's disappearance, new entrants brows3/BucketDock).
 
-## [1.1.0-beta.11] — 2026-09-16
+## [0.2.0-beta.11] — 2026-09-16
 
 Data-source identity pass: a redrawn icon set, the accent color you
 picked actually painting it, and the same icon leading the path bar.
@@ -3768,7 +3786,7 @@ the breadcrumb root carries the same colored glyph).
   apart), replacing the generic key/folder emoji. Works on every
   source kind — S3, SFTP/SCP, FTP/FTPS, WebDAV(S), local.
 
-## [1.1.0-beta.10] — 2026-09-16
+## [0.2.0-beta.10] — 2026-09-16
 
 Marker-visibility patch: the Content Versions window honors its own
 default. Covered by a strengthened A/B check in the 348-check visual
@@ -3786,7 +3804,7 @@ that it is present).
   marker setting on, the same toggle that reveals the grid's ⛔
   badges; live children are unaffected.
 
-## [1.1.0-beta.9] — 2026-09-16
+## [0.2.0-beta.9] — 2026-09-16
 
 Provider-dialect patch: the Object lock windows and commands work on
 Ceph-based providers. Unit-tested against both error dialects plus the
@@ -3806,7 +3824,7 @@ generic 404 fallback; `go test -race` green across all packages.
   on every never-locked bucket — AWS's own bucket-level answer is the
   Ceph code — instead of showing the zero configuration they promised.
 
-## [1.1.0-beta.8] — 2026-09-16
+## [0.2.0-beta.8] — 2026-09-16
 
 Consistency and trust cut: windows stop resizing as you flip their
 controls, Upload collapses into the single Explorer-style command it
@@ -3860,7 +3878,7 @@ green across all packages.
   to undo deletes; the tag restated what the window already implies
   and added visual noise.
 
-## [1.1.0-beta.7] — 2026-09-16
+## [0.2.0-beta.7] — 2026-09-16
 
 Desktop-UX alignment cut: the small Explorer/WinSCP-grade
 affordances the menus were missing — copy-as-text, a header column
@@ -3898,7 +3916,7 @@ copy-as is verified through the real OS-clipboard bridge; `go test
   reason; **Exit anyway** quits past it. A clean state closes
   without asking.
 
-## [1.1.0-beta.6] — 2026-09-15
+## [0.2.0-beta.6] — 2026-09-15
 
 Refinement cut: the delete/versioning surfaces from beta.5 are
 re-tuned against best-practice destructive-action design — calmer
@@ -3956,7 +3974,7 @@ all packages.
   confirmation knobs, so every version-UI surface is now
   user-controllable.
 
-## [1.1.0-beta.5] — 2026-09-15
+## [0.2.0-beta.5] — 2026-09-15
 
 Beta cut: deletes and versioning get one unified stage — a pre-counting
 Delete Window on every source type (S3, SFTP/FTP/WebDAV, local pane)
@@ -4017,7 +4035,7 @@ three delete types, the marker window and the typed gate), and
   both panes' context menus and empty states now all route through the
   same native pickers (the Windows-safe dialogs restored in beta.4).
 
-## [1.1.0-beta.4] — 2026-09-15
+## [0.2.0-beta.4] — 2026-09-15
 
 Beta cut: versioning takes center stage — a marker-vs-permanent choice
 on every versioned delete, per-row delete-marker badges in the grid, and
@@ -4060,7 +4078,7 @@ all packages.
   folders" experiment regressed hard on real Win10/11 desktops: with
   `FOS_PICKFOLDERS` set, the common-file dialog greys the file rows out,
   so only directories could be selected — and uploads went nowhere. The
-  proven v1.0.0 pickers are restored and now sit under one **Upload**
+  proven v0.1.0 pickers are restored and now sit under one **Upload**
   menu everywhere (toolbar, context menus, empty states):
   **Files… (Ctrl+U)** opens the native multi-select file dialog,
   **Folder…** the directory dialog. The backend walks directories on
@@ -4089,7 +4107,7 @@ all packages.
   image default (reverse DNS of the client IP) stalled every fresh FTP
   control connection ~15 s before the greeting, starving the e2e suites.
 
-## [1.1.0-beta.3] — 2026-09-14
+## [0.2.0-beta.3] — 2026-09-14
 
 Beta cut: transfer conflict preview, per-bucket S3 sources, Windows code
 signing and a UI polish pass — plus two live-testing discoveries fixed:
@@ -4157,7 +4175,7 @@ all packages.
   classic whole-transfer dialog. Empty now round-trips as a proper
   empty list and the transfer simply starts.
 
-## [1.1.0-beta.2] — 2026-09-14
+## [0.2.0-beta.2] — 2026-09-14
 
 Beta cut: OS interop, the unified data-source hierarchy, and credential
 import — the app now behaves like a native file manager for every source
@@ -4238,7 +4256,7 @@ macOS dmg for both Apple Silicon (arm64) and Intel (amd64).
   candidate metadata. Verified against Hetzner Object Storage; skips
   cleanly when the environment is unset.
 
-## [1.1.0-beta.1] — 2026-09-13
+## [0.2.0-beta.1] — 2026-09-13
 
 ### Fixed (post-cut GUI audit)
 
@@ -4262,7 +4280,7 @@ macOS dmg for both Apple Silicon (arm64) and Intel (amd64).
   no clipped buttons, tabs inside the strip, no page-level horizontal
   scroll). `npm run gui` runs the same walk in a visible browser window.
 
-First beta cut of 1.1.0: feature-complete, full validation pass on CLI
+First beta cut of 0.2.0: feature-complete, full validation pass on CLI
 and GUI, positioned ahead of the stable release.
 
 ### Added
@@ -4669,7 +4687,7 @@ and GUI, positioned ahead of the stable release.
   offered to end customers — while the tool may not be used to operate
   storage offered or provisioned to others as a bucket/storage service
   (a storage provider's tenant/customer buckets), and the software may
-  not be redistributed. Versions up to and including v1.0.0 remain MIT
+  not be redistributed. Versions up to and including v0.1.0 (published as v1.0.0) remain MIT
   for their recipients. Third-party dependency packages keep their own
   permissive licenses (MIT/Apache-2.0), unaffected by this change; the
   per-release dependency report and SBOM continue to carry their notices.
@@ -4779,7 +4797,7 @@ and GUI, positioned ahead of the stable release.
   `minio/minio` Docker Hub repository is gone (pulls fail with "repository
   does not exist"), which broke the job outright.
 
-## [1.0.0] — 2026-09-09
+## [0.1.0] — 2026-09-09
 
 First stable release. Windows-Explorer-style S3 GUI + CLI in one binary,
 MIT-licensed, zero telemetry.
@@ -4899,4 +4917,4 @@ MIT-licensed, zero telemetry.
   exit signal. Workaround: pick a folder instead of cancelling, or close
   the dialog with its X button. In-app (HTML) dialogs cancel normally.
 
-[1.0.0]: https://github.com/MikkoP88/s3-bucket-browser/releases/tag/v1.0.0
+[0.1.0]: https://github.com/MikkoP88/s3-bucket-browser/tree/v0.1.0
