@@ -220,10 +220,25 @@ func (a *App) notePushFailed(s *editSession, err error) {
 	}
 }
 
+// editorLauncher, when set, opens the staged file in place of the OS
+// editor — the terminal face's runner ($EDITOR/$VISUAL with the terminal
+// handed over and restored). Faces without a shell seat it before
+// Startup; the desktop app never sets it.
+var editorLauncher func(path string, chooseApp bool) error
+
+// SetEditorLauncher routes the "open the staged file" step of every edit
+// session to fn (nil restores the OS editor). chooseApp asks for an
+// application chooser — a desktop-only gesture a terminal face refuses
+// honestly.
+func SetEditorLauncher(fn func(path string, chooseApp bool) error) { editorLauncher = fn }
+
 // openInEditor launches the OS editor for the staged file (or, chooseApp,
 // the OS "Open with…" picker). A var so tests can pin the pull's task
 // lifecycle without spawning real editors on the test machine.
 var openInEditor = func(a *App, path string, chooseApp bool) error {
+	if editorLauncher != nil {
+		return editorLauncher(path, chooseApp)
+	}
 	if chooseApp {
 		return a.OpenLocalWith(path)
 	}

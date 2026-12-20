@@ -98,7 +98,7 @@ func TestTerminateSignalTable(t *testing.T) {
 // lands in the loop as MsgSignal; handled, it sets *SignalExit (code
 // 129) and closes the quit channel — what Run returns.
 func TestTerminateSignalRoutesToExit(t *testing.T) {
-	app, _, _ := newTestBrowser(t)
+	app, _, _, _ := newLocalBrowser(t)
 	watchSeats(t, app)
 	if err := syscall.Kill(syscall.Getpid(), syscall.SIGHUP); err != nil {
 		t.Fatal(err)
@@ -124,7 +124,7 @@ func TestTerminateSignalRoutesToExit(t *testing.T) {
 // TestSigTstpSigContRoute: an external SIGTSTP (caught, so the process
 // keeps running) routes as MsgSuspend; a SIGCONT routes as MsgResume.
 func TestSigTstpSigContRoute(t *testing.T) {
-	app, _, _ := newTestBrowser(t)
+	app, _, _, _ := newLocalBrowser(t)
 	watchSeats(t, app)
 
 	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTSTP); err != nil {
@@ -145,7 +145,7 @@ func TestSigTstpSigContRoute(t *testing.T) {
 func TestSuspendCycleRestoresTerminal(t *testing.T) {
 	for _, road := range []string{"ctrl+z key", "external SIGTSTP"} {
 		t.Run(road, func(t *testing.T) {
-			app, _, _ := newTestBrowser(t)
+			app, _, _, _ := newLocalBrowser(t)
 			if !app.canSuspend() {
 				t.Fatal("unix must support suspend")
 			}
@@ -186,7 +186,7 @@ func TestSuspendCycleRestoresTerminal(t *testing.T) {
 // simply stops; on SIGCONT the loop hears MsgResume, and resume()
 // invalidates the diff (the terminal may have been used while away).
 func TestSigStopResumeInvalidates(t *testing.T) {
-	app, _, _ := newTestBrowser(t)
+	app, _, _, _ := newLocalBrowser(t)
 	watchSeats(t, app)
 	buf := screenToBuffer(app)
 
@@ -210,7 +210,7 @@ func TestSigStopResumeInvalidates(t *testing.T) {
 // subscriptions are gone (a later signal is not routed) and the stop
 // hook is cleared.
 func TestStopSignalsUnsubscribes(t *testing.T) {
-	app, _, _ := newTestBrowser(t)
+	app, _, _, _ := newLocalBrowser(t)
 	app.watchSignals()
 	if app.sigStop == nil || !app.watching {
 		t.Fatal("watchSignals must seat the stop hook")

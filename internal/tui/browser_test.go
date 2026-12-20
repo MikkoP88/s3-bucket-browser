@@ -2,35 +2,100 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/apitest"
+	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/listing"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
 
-// seedStore writes a one-local-source store into a fresh config dir and
-// points S3B_CONFIG at it (NO_KEYRING: the test host must never touch the
-// real credential store).
-func seedStore(t *testing.T, root string) {
+// The face's rig: the production wiring (boot — service, seams, browser)
+// over a pipe-backed app at a fixed geometry. Sources are seated through
+// the seed hook the way the service's own editor would seat them
+// (SaveSource into the session registry) or through the hermetic S3
+// endpoint (internal/apitest). The test never runs the loop: events are
+// pumped by hand through app.handle — the worker verdicts (MsgGoDone)
+// and the service's events (the engine mailbox) all land on the test
+// goroutine, which stands in for the loop goroutine, exactly where the
+// loop law says face state mutates. Frames are composed straight into the
+// back grid (no Flush — nothing may reach the test host's stdout).
+
+// testEnvAt points the profile store at cfg (S3B_CONFIG), keeps the OS
+// keyring out of every test (S3B_NO_KEYRING), seats the pipe geometry,
+// and pins the UTF-8 glyph set so frame assertions never ride the host's
+// locale (S3B_TUI_ASCII still wins — its own test says so).
+func testEnvAt(t *testing.T, cfg string) {
+	t.Helper()
+	t.Setenv("S3B_CONFIG", cfg)
+	t.Setenv("S3B_NO_KEYRING", "1")
+	t.Setenv("S3B_TUI_SIZE", "100x24")
+	t.Setenv("S3B_TUI_UTF8", "1")
+}
+
+// testEnv is testEnvAt over a throwaway config dir.
+func testEnv(t *testing.T) string {
 	t.Helper()
 	cfg := t.TempDir()
-	blob, err := json.Marshal(map[string]any{
-		"sources": []profile.Source{{ID: "lab", Name: "lab", Type: profile.TypeLocal, LocalRoot: root}},
-	})
+	testEnvAt(t, cfg)
+	return cfg
+}
+
+// bootBrowser boots the production wiring with the seed hook and answers
+// (app, browser, service). The teardown runs before any fixture the seed
+// registered (Shutdown before the hermetic endpoint closes).
+func bootBrowser(t *testing.T, seed func(svc *api.App)) (*App, *Browser, *api.App) {
+	t.Helper()
+	app, err := NewApp()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfg, "profiles.json"), blob, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("S3B_CONFIG", cfg)
-	t.Setenv("S3B_NO_KEYRING", "1")
+	svc, b := boot(app, "0.4.0-test", seed)
+	app.resizeRoot()
+	t.Cleanup(func() {
+		Teardown(svc, b)
+		app.term.Close()
+	})
+	return app, b, svc
 }
 
+// newTestBrowser is bootBrowser over a fresh config dir.
+func newTestBrowser(t *testing.T, seed func(svc *api.App)) (*App, *Browser, *api.App) {
+	t.Helper()
+	testEnv(t)
+	return bootBrowser(t, seed)
+}
+
+// seedLocal seats one local-root source in the session registry.
+func seedLocal(t *testing.T, name, root string) func(svc *api.App) {
+	t.Helper()
+	return func(svc *api.App) {
+		if err := svc.SaveSource(profile.Source{ID: name, Name: name, Type: profile.TypeLocal, LocalRoot: root}); err != nil {
+			t.Fatalf("SaveSource(%s): %v", name, err)
+		}
+	}
+}
+
+// seedS3 seats one account-wide S3 source pointing at the hermetic
+// endpoint (its buckets are whatever the fake holds).
+func seedS3(t *testing.T, fake *apitest.FakeS3, name string) func(svc *api.App) {
+	t.Helper()
+	url := fake.Serve(t)
+	return func(svc *api.App) {
+		s := apitest.S3Source(name, url)
+		s.ID = name
+		if err := svc.SaveSource(s); err != nil {
+			t.Fatalf("SaveSource(%s): %v", name, err)
+		}
+	}
+}
+
+// seedFiles writes the local fixture: three root files and one folder.
 func seedFiles(t *testing.T, root string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
@@ -48,36 +113,16 @@ func seedFiles(t *testing.T, root string) {
 	write("docs/notes.txt", 30)
 }
 
-// newTestBrowser builds the full face over a seeded local source at a
-// fixed geometry, answering (app, browser, sourceRoot) — the local
-// engine absolutizes exactly this path, so it is the disk oracle. The
-// test never runs the loop: events are pumped by hand through
-// app.handle, and frames are drawn straight off the grid (no Flush —
-// nothing may reach the test host's stdout).
-func newTestBrowser(t *testing.T) (*App, *Browser, string) {
+// newLocalBrowser is the local-root rig over a seeded fixture tree.
+func newLocalBrowser(t *testing.T) (*App, *Browser, *api.App, string) {
 	t.Helper()
 	root := t.TempDir()
 	seedFiles(t, root)
-	seedStore(t, root)
-	t.Setenv("S3B_TUI_SIZE", "100x24")
-
-	app, err := NewApp()
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := profile.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := NewBrowser(app, store, "1.2.0-test")
-	app.SetRoot(b)
-	app.resizeRoot()
-	t.Cleanup(b.Close)
-	t.Cleanup(app.term.Close)
-	return app, b, root
+	app, b, svc := newTestBrowser(t, seedLocal(t, "lab", root))
+	return app, b, svc, root
 }
 
-// pump drains every queued event through the real routing chain.
+// pumpEvents drains every queued event through the real routing chain.
 func pumpEvents(t *testing.T, app *App) {
 	t.Helper()
 	for {
@@ -90,38 +135,97 @@ func pumpEvents(t *testing.T, app *App) {
 	}
 }
 
-// waitRows polls until the listing settles at n rows (engine listings
-// land from goroutines; the rig waits them out instead of sleeping).
+// waitRows polls until the listing settles (not loading) at n rows —
+// engine listings and worker verdicts land from goroutines; the rig
+// waits them out instead of sleeping.
 func waitRows(t *testing.T, app *App, b *Browser, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpEvents(t, app)
-		if len(b.grid.Rows) == n {
+		if !b.loading && len(b.grid.Rows) == n {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("listing never reached %d rows (now %d: %s)", n, len(b.grid.Rows), rowNames(b))
+	t.Fatalf("listing never settled at %d rows (now %d, loading=%v, toast=%q: %s)", n, len(b.grid.Rows), b.loading, b.toast, rowNames(b))
 }
 
-// waitNamed polls until the listing seats the wanted row and has dropped
-// the old one — a rename is count-invariant, so no row-count oracle can
-// see it land.
-func waitNamed(t *testing.T, app *App, b *Browser, want, gone string) {
+// waitToast polls until the toast carries sub (verbs land off-loop: the
+// verdict crosses back as MsgGoDone).
+func waitToast(t *testing.T, app *App, b *Browser, sub string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpEvents(t, app)
-		names := rowNames(b)
-		if strings.Contains(names, want) && !strings.Contains(names, gone) {
+		if strings.Contains(b.toast, sub) {
+			return b.toast
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("toast never carried %q (now %q)", sub, b.toast)
+	return ""
+}
+
+// waitReady polls the Delete dialog until its count landed (or failed):
+// Delete is unarmed until then, so every armed leg waits for it.
+func waitReady(t *testing.T, app *App) *deleteAsk {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		pumpEvents(t, app)
+		if m := app.TopModal(); m != nil {
+			if ask, ok := m.Data.(*deleteAsk); ok && (ask.ready || ask.err != "") {
+				return ask
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the delete count never landed")
+	return nil
+}
+
+// waitLegacy polls until the off-loop legacy count lands (the boot
+// counts profiles.json on a worker; -1 until then).
+func waitLegacy(t *testing.T, app *App, b *Browser, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		pumpEvents(t, app)
+		if b.legacyN == n {
 			return
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("listing never seated %q / dropped %q: %s", want, gone, rowNames(b))
+	t.Fatalf("the legacy count never landed at %d (now %d)", n, b.legacyN)
 }
 
+// waitModal polls until a dialog with the title is on top (a verdict
+// that opens one lands off-loop).
+func waitModal(t *testing.T, app *App, title string) *Dialog {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		pumpEvents(t, app)
+		if m := app.TopModal(); m != nil && m.Title == title {
+			return m
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("the %q dialog never opened (top=%v)", title, app.TopModal())
+	return nil
+}
+
+// buttonLabels answers a dialog's button labels in order.
+func buttonLabels(d *Dialog) []string {
+	out := make([]string, len(d.Buttons))
+	for i := range d.Buttons {
+		out[i] = d.Buttons[i].Label
+	}
+	return out
+}
+
+// rowNames answers the listing's row names, comma-joined.
 func rowNames(b *Browser) string {
 	var sb strings.Builder
 	for i, r := range b.grid.Rows {
@@ -133,8 +237,7 @@ func rowNames(b *Browser) string {
 	return sb.String()
 }
 
-// nameOf answers the trimmed row name (files: the plain name; folders
-// keep their glyph prefix).
+// nameOf answers one row's trimmed name (folders keep their glyph).
 func nameOf(b *Browser, i int) string {
 	return strings.TrimSpace(b.grid.Rows[i].Cells[0])
 }
@@ -181,11 +284,12 @@ func typeKeys(t *testing.T, app *App, s string) {
 	}
 }
 
-// walkTo moves the grid selection with real Down keys until the wanted
-// row is selected.
+// walkTo homes the listing, then moves the selection down with real
+// Down keys until the wanted row is selected.
 func walkTo(t *testing.T, app *App, b *Browser, name string) {
 	t.Helper()
-	for range 40 {
+	app.handle(KeyEvent{Key: KeyHome})
+	for range 60 {
 		if r := b.grid.SelectedRow(); r != nil && strings.Contains(strings.TrimSpace(r.Cells[0]), name) {
 			return
 		}
@@ -194,13 +298,14 @@ func walkTo(t *testing.T, app *App, b *Browser, name string) {
 	t.Fatalf("walkTo %q never landed (sel=%d rows=%s)", name, b.grid.Sel, rowNames(b))
 }
 
-// waitXfer polls until the transfer row reaches a verdict.
+// waitXfer polls until the transfer row reaches a verdict (rows are
+// mirrored from the service's job snapshot on the loop goroutine only).
 func waitXfer(t *testing.T, app *App, b *Browser, i int) *xferRow {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpEvents(t, app)
-		if i < len(b.xfer) && (b.xfer[i].Done || b.xfer[i].Err != "") {
+		if i < len(b.xfer) && (b.xfer[i].Done || b.xfer[i].Err != "" || b.xfer[i].Cancel) {
 			return b.xfer[i]
 		}
 		time.Sleep(time.Millisecond)
@@ -209,15 +314,23 @@ func waitXfer(t *testing.T, app *App, b *Browser, i int) *xferRow {
 	return nil
 }
 
+// enterCommand types one ':' command bar line and submits it.
+func enterCommand(t *testing.T, app *App, line string) {
+	t.Helper()
+	app.handle(key(':'))
+	typeKeys(t, app, line)
+	app.handle(KeyEvent{Key: KeyEnter})
+}
+
 func TestBrowserLiveLocalFS(t *testing.T) {
-	app, b, root := newTestBrowser(t)
+	app, b, _, root := newLocalBrowser(t)
 
 	// ── boot: the source dials and the root listing lands ─────────────
 	waitRows(t, app, b, 4)
 	if got := rowNames(b); !strings.Contains(got, "docs") || !strings.Contains(got, "alpha.txt") {
 		t.Fatalf("root listing wrong: %s", got)
 	}
-	if b.grid.Rows[0].Cells[0] == "" || !strings.Contains(nameOf(b, 0), "docs") {
+	if !strings.Contains(nameOf(b, 0), "docs") {
 		t.Fatalf("folders must sort first, got %s", rowNames(b))
 	}
 	if b.grid.Rows[1].Cells[1] != "12 B" || b.grid.Rows[2].Cells[1] != "4.0 KiB" {
@@ -226,11 +339,14 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	if b.loading {
 		t.Fatal("loading flag must clear once the listing lands")
 	}
+	if !b.seated() || b.s3 || b.prefix != "/" {
+		t.Fatalf("the local source must be seated at its root: seated=%v s3=%v prefix=%q", b.seated(), b.s3, b.prefix)
+	}
 	lines := draw(t, app, b)
 	if FindText(lines, "Objects") < 0 || FindText(lines, "Sources") < 0 {
 		t.Fatalf("panels missing from frame: %q", lines[1])
 	}
-	if !strings.Contains(lines[0], "lab") || !strings.Contains(lines[0], "1.2.0-test") {
+	if !strings.Contains(lines[0], "lab") || !strings.Contains(lines[0], "0.4.0-test") {
 		t.Fatalf("header must carry source crumb and version: %q", lines[0])
 	}
 	if FindText(lines, "alpha.txt") < 0 {
@@ -266,6 +382,9 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	waitRows(t, app, b, 1)
 	if !strings.Contains(rowNames(b), "notes.txt") {
 		t.Fatalf("docs listing wrong: %s", rowNames(b))
+	}
+	if b.prefix != "/docs" {
+		t.Fatalf("descent must seat the anchored remote path, got %q", b.prefix)
 	}
 	if !strings.Contains(draw(t, app, b)[0], "docs") {
 		t.Fatal("crumb must follow the descent")
@@ -323,19 +442,17 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	}
 
 	// ── command bar: :mkdir zed writes a real folder and reloads ──────
-	app.handle(key(':'))
-	typeKeys(t, app, "mkdir zed")
-	app.handle(KeyEvent{Key: KeyEnter})
+	enterCommand(t, app, "mkdir zed")
+	if got := waitToast(t, app, b, "zed"); !b.toastOk || !strings.Contains(got, "created") {
+		t.Fatalf("mkdir must toast success, got %q ok=%v", got, b.toastOk)
+	}
 	waitRows(t, app, b, 5)
 	if _, err := os.Stat(filepath.Join(root, "zed")); err != nil {
 		t.Fatalf("mkdir must create the folder on disk: %v", err)
 	}
-	pumpEvents(t, app)
-	if !b.toastOk || !strings.Contains(b.toast, "zed") {
-		t.Fatalf("mkdir must toast success, got %q ok=%v", b.toast, b.toastOk)
-	}
 
-	// ── F2 rename through the prompt dialog ───────────────────────────
+	// ── F2 rename through the prompt dialog (the service's rename
+	//    guard: the destination name is probed before anything moves) ──
 	walkTo(t, app, b, "alpha.txt")
 	app.handle(KeyEvent{Key: KeyF2})
 	if m := app.TopModal(); m == nil || m.Title != "Rename" {
@@ -344,12 +461,34 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	app.handle(KeyEvent{Key: KeyRune, Rune: 'u', Mod: ModCtrl}) // kill the prefilled name
 	typeKeys(t, app, "renamed.txt")
 	app.handle(KeyEvent{Key: KeyEnter})
-	waitNamed(t, app, b, "renamed.txt", "alpha.txt")
+	waitToast(t, app, b, "renamed to")
+	waitRows(t, app, b, 5)
+	if !strings.Contains(rowNames(b), "renamed.txt") || strings.Contains(rowNames(b), "alpha.txt") {
+		t.Fatalf("the listing must show the renamed file: %s", rowNames(b))
+	}
 	if _, err := os.Stat(filepath.Join(root, "alpha.txt")); !os.IsNotExist(err) {
 		t.Fatal("rename must move the file on disk")
 	}
 	if st, err := os.Stat(filepath.Join(root, "renamed.txt")); err != nil || st.Size() != 12 {
 		t.Fatalf("renamed file must keep its content: %v", err)
+	}
+	// A rename onto a taken name refuses — never a clobber — and the
+	// refused verb leaves the listing honest (re-read, rows intact).
+	walkTo(t, app, b, "renamed.txt")
+	app.handle(KeyEvent{Key: KeyF2})
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'u', Mod: ModCtrl})
+	typeKeys(t, app, "gamma.md")
+	app.handle(KeyEvent{Key: KeyEnter})
+	if got := waitToast(t, app, b, "exists"); b.toastOk {
+		t.Fatalf("a rename onto an occupied name must refuse, got %q ok=%v", got, b.toastOk)
+	}
+	waitRows(t, app, b, 5)
+	names := rowNames(b)
+	if !strings.Contains(names, "renamed.txt") || !strings.Contains(names, "gamma.md") {
+		t.Fatalf("the refused rename must leave both rows: %s", names)
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "gamma.md")); err != nil || len(data) != 100 {
+		t.Fatalf("the refused rename must leave the occupant intact: %v", err)
 	}
 
 	// ── Del: Cancel is honest, Delete really deletes ──────────────────
@@ -372,15 +511,21 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 		t.Fatalf("Cancel must leave the file on disk: %v", err)
 	}
 	app.handle(KeyEvent{Key: KeyDelete})
+	ask := waitReady(t, app)
+	if ask.escalate || !strings.Contains(ask.preview, "1 file(s), 0 folder(s)") {
+		t.Fatalf("a single file must arm without escalation, got %+v", ask)
+	}
+	if FindText(draw(t, app, b), "1 file(s), 0 folder(s)") < 0 {
+		t.Fatal("the armed dialog must show the counted preview")
+	}
 	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
 	app.handle(KeyEvent{Key: KeyEnter})
+	if got := waitToast(t, app, b, "deleted"); !b.toastOk {
+		t.Fatalf("delete must toast success, got %q ok=%v", got, b.toastOk)
+	}
 	waitRows(t, app, b, 4)
 	if _, err := os.Stat(filepath.Join(root, "renamed.txt")); !os.IsNotExist(err) {
 		t.Fatal("Delete must remove the file from disk")
-	}
-	pumpEvents(t, app)
-	if !b.toastOk || !strings.Contains(b.toast, "deleted") {
-		t.Fatalf("delete must toast success, got %q ok=%v", b.toast, b.toastOk)
 	}
 
 	// ── upload: a real local file lands in the listing ────────────────
@@ -425,11 +570,25 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	if err != nil || string(got) != "payload-123" {
 		t.Fatalf("download round trip must preserve bytes: %q %v", got, err)
 	}
+	// A new transfer brings the hidden panel back: whoever hid it still
+	// sees the next thing they started.
+	if lines = draw(t, app, b); FindText(lines, "Transfers") < 0 || FindText(lines, "up-source.txt") < 0 {
+		t.Fatalf("a new transfer must bring the transfers panel back: %q", lines)
+	}
+	// :clear-xfers drops the finished rows and closes the empty panel.
+	enterCommand(t, app, "clear-xfers")
+	if len(b.xfer) != 0 || b.xferOn {
+		t.Fatalf("clear-xfers must empty the panel: %d rows, on=%v", len(b.xfer), b.xferOn)
+	}
 
 	// ── honest refusals: copy needs an S3 bucket ──────────────────────
 	app.handle(key('c'))
 	if b.toast != "copy needs an S3 bucket" || b.toastOk {
 		t.Fatalf("local copy must be refused with a warning, got %q ok=%v", b.toast, b.toastOk)
+	}
+	app.handle(key('v'))
+	if b.toast != "nothing copied" || b.toastOk {
+		t.Fatalf("paste with an empty clipboard must refuse, got %q ok=%v", b.toast, b.toastOk)
 	}
 
 	// ── Alt+Enter properties ──────────────────────────────────────────
@@ -468,9 +627,7 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	}
 
 	// ── :q closes the loop ────────────────────────────────────────────
-	app.handle(key(':'))
-	typeKeys(t, app, "q")
-	app.handle(KeyEvent{Key: KeyEnter})
+	enterCommand(t, app, "q")
 	select {
 	case <-app.quit:
 	default:
@@ -492,37 +649,21 @@ func TestBrowserRailSwitch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rootB, "only-b.txt"), []byte("b"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cfg := t.TempDir()
-	blob, err := json.Marshal(map[string]any{
-		"sources": []profile.Source{
+	app, b, _ := newTestBrowser(t, func(svc *api.App) {
+		for _, s := range []profile.Source{
 			{ID: "a", Name: "alpha-src", Type: profile.TypeLocal, LocalRoot: rootA},
 			{ID: "b", Name: "beta-src", Type: profile.TypeLocal, LocalRoot: rootB},
-		},
+		} {
+			if err := svc.SaveSource(s); err != nil {
+				t.Fatal(err)
+			}
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg, "profiles.json"), blob, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("S3B_CONFIG", cfg)
-	t.Setenv("S3B_NO_KEYRING", "1")
-	t.Setenv("S3B_TUI_SIZE", "100x24")
-	app, err := NewApp()
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := profile.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := NewBrowser(app, store, "1.2.0-test")
-	app.SetRoot(b)
-	app.resizeRoot()
-	t.Cleanup(b.Close)
-	t.Cleanup(app.term.Close)
 
 	waitRows(t, app, b, 4) // booted into alpha-src's listing
+	if b.sel != 0 || b.src.Sel != 0 {
+		t.Fatalf("boot must seat the first source: b.sel=%d rail.Sel=%d", b.sel, b.src.Sel)
+	}
 	app.handle(KeyEvent{Key: KeyTab})
 	app.handle(KeyEvent{Key: KeyDown})
 	app.handle(KeyEvent{Key: KeyEnter})
@@ -543,152 +684,203 @@ func TestBrowserRailSwitch(t *testing.T) {
 	if b.toast != "" {
 		t.Fatalf("re-activating the seated source must not flash: %q", b.toast)
 	}
+	// A verb on the second seat addresses IT — the mkdir lands in rootB.
+	app.handle(KeyEvent{Key: KeyTab}) // back to the listing
+	enterCommand(t, app, "mkdir zed")
+	waitToast(t, app, b, "created")
+	if _, err := os.Stat(filepath.Join(rootB, "zed")); err != nil {
+		t.Fatalf("a verb must address the seated source's root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rootA, "zed")); err == nil {
+		t.Fatal("the verb must never land on the source the face booted into")
+	}
 }
 
-// TestBrowserS3PrefixArithmetic pins the S3 prefix grammar without a
-// store behind it (a dead endpoint — New arms the client, reload just
-// errors into a drained toast): JoinKey answers prefix FORM, trailing
-// slash included, and every descent that added its own slash sent
-// key// to MinIO for a hard 400 (XMinioInvalidObjectName — the battery
-// found it; the local-only rigs never speak S3).
+// TestBrowserS3PrefixArithmetic pins the S3 prefix grammar against the
+// hermetic endpoint: descent seats prefix FORM (trailing slash included
+// — every descent that added its own slash sent key// to MinIO for a
+// hard 400, XMinioInvalidObjectName; the battery found it), :cd's URI
+// leg answers bucket + prefix, and the crumb prints the seat.
 func TestBrowserS3PrefixArithmetic(t *testing.T) {
-	cfg := t.TempDir()
-	blob, err := json.Marshal(map[string]any{
-		"sources": []profile.Source{{
-			ID: "s", Name: "s", Type: profile.TypeS3,
-			S3: &profile.Profile{Endpoint: "http://127.0.0.1:1", AccessKeyID: "k", SecretKey: "s", Region: "us-east-1", PathStyle: true},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(cfg, "profiles.json"), blob, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("S3B_CONFIG", cfg)
-	t.Setenv("S3B_NO_KEYRING", "1")
-	t.Setenv("S3B_TUI_SIZE", "100x24")
-	app, err := NewApp()
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := profile.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := NewBrowser(app, store, "1.2.0-test")
-	app.SetRoot(b)
-	app.resizeRoot()
-	t.Cleanup(b.Close)
-	t.Cleanup(app.term.Close)
+	fake := apitest.NewFakeS3("bkt", "other", "zeta")
+	fake.Seed("bkt", "tui/sub/deep.txt", "d")
+	fake.Seed("bkt", "tui/readme.md", "r")
+	fake.Seed("bkt", "docs/a.txt", "a")
+	fake.Seed("bkt", "readme.md", "m")
+	app, b, _ := newTestBrowser(t, seedS3(t, fake, "lab"))
 
-	// Seat a bucket by hand (the bucket row's own road needs a live
-	// store), then drive the folder descent through the real chain.
-	b.bucket, b.prefix = "bkt", ""
-	listAs := func(es ...listing.Entry) {
-		b.entries = es
-		b.applyView()
-		pumpEvents(t, app)
+	// The account view: three bucket rows, no bucket seated.
+	waitRows(t, app, b, 3)
+	if b.bucket != "" {
+		t.Fatalf("an account-wide source boots at the bucket view, got %q", b.bucket)
 	}
-	listAs(listing.Entry{Key: "tui/", Name: "tui", IsDir: true})
+	if head := draw(t, app, b)[0]; !strings.Contains(head, "buckets") {
+		t.Fatalf("the crumb must name the bucket view: %q", head)
+	}
+	walkTo(t, app, b, "bkt")
 	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 3) // docs/, tui/, readme.md
+	if b.bucket != "bkt" || b.prefix != "" {
+		t.Fatalf("entering a bucket must seat it bare, got %q %q", b.bucket, b.prefix)
+	}
+	walkTo(t, app, b, "tui")
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 2) // sub/, readme.md
 	if b.prefix != "tui/" {
 		t.Fatalf("descent must seat prefix form, got %q", b.prefix)
 	}
-	listAs(listing.Entry{Key: "tui/sub/", Name: "sub", IsDir: true})
+	walkTo(t, app, b, "sub")
 	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 1)
 	if b.prefix != "tui/sub/" {
 		t.Fatalf("nested descent must stay single-slashed, got %q", b.prefix)
 	}
+	if !strings.Contains(rowNames(b), "deep.txt") {
+		t.Fatalf("the nested listing must land, got %s", rowNames(b))
+	}
 
 	// :cd s3:// — the URI leg answers bucket + prefix, root when bare.
-	typeKeys(t, app, ":cd s3://bkt/docs")
-	app.handle(KeyEvent{Key: KeyEnter})
-	pumpEvents(t, app)
+	enterCommand(t, app, "cd s3://bkt/docs")
+	waitRows(t, app, b, 1)
 	if b.bucket != "bkt" || b.prefix != "docs/" {
 		t.Fatalf(":cd s3://bkt/docs must seat docs/, got %q %q", b.bucket, b.prefix)
 	}
-	typeKeys(t, app, ":cd s3://bkt")
-	app.handle(KeyEvent{Key: KeyEnter})
-	pumpEvents(t, app)
+	enterCommand(t, app, "cd s3://bkt")
+	waitRows(t, app, b, 3)
 	if b.bucket != "bkt" || b.prefix != "" {
 		t.Fatalf("bare :cd s3://bkt must list the root, got %q %q", b.bucket, b.prefix)
 	}
 
 	// :cd with a relative target rides the same prefix form.
-	typeKeys(t, app, ":cd docs")
-	app.handle(KeyEvent{Key: KeyEnter})
-	pumpEvents(t, app)
+	enterCommand(t, app, "cd docs")
+	waitRows(t, app, b, 1)
 	if b.prefix != "docs/" {
 		t.Fatalf("relative :cd must seat docs/, got %q", b.prefix)
 	}
 	if head := draw(t, app, b)[0]; !strings.Contains(head, "s3://bkt/docs") {
 		t.Fatalf("crumb must print the seated prefix: %q", head)
 	}
+
+	// Backspace climbs one level: docs/ → the bucket root → the account.
+	app.handle(KeyEvent{Key: KeyBackspace})
+	waitRows(t, app, b, 3)
+	if b.prefix != "" {
+		t.Fatalf("ascent must return to the bucket root, got %q", b.prefix)
+	}
+	app.handle(KeyEvent{Key: KeyBackspace})
+	waitRows(t, app, b, 3)
+	if b.bucket != "" {
+		t.Fatalf("a second ascent must return to the bucket view, got %q", b.bucket)
+	}
+}
+
+// TestS3DownloadLandsFlat pins the S3 download's destination law on the
+// service's own grammar (the GUI's DownloadRefs): a file under any key
+// lands FLAT in the chosen folder under its own name, through the d
+// verb's typed destination too. The TUI once shipped the destination
+// path in DownloadItem.Local, and the containment law nested the bytes
+// under dest/C_/… while the job settled "done" (the TUI-08 walk) — the
+// service now refuses an anchored Local outright, and this is the face's
+// half of that pin.
+func TestS3DownloadLandsFlat(t *testing.T) {
+	fake := apitest.NewFakeS3("bkt")
+	fake.Seed("bkt", "tui/seed.txt", "tui-s3-seed")
+	app, b, _ := newTestBrowser(t, seedS3(t, fake, "lab"))
+	waitRows(t, app, b, 1)
+	walkTo(t, app, b, "bkt")
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 1)
+	walkTo(t, app, b, "tui")
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 1)
+	e := b.selected()
+	if e == nil || e.Name != "seed.txt" {
+		t.Fatalf("the tui/ listing must seat seed.txt, got %+v rows=%s", e, rowNames(b))
+	}
+	dl := filepath.Join(t.TempDir(), "dl")
+	if err := os.MkdirAll(dl, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b.download([]listing.Entry{*e}, dl)
+	x := waitXfer(t, app, b, 0)
+	if x.Err != "" || !x.Done {
+		t.Fatalf("S3 download verdict wrong: %+v", x)
+	}
+	got, err := os.ReadFile(filepath.Join(dl, "seed.txt"))
+	if err != nil || string(got) != "tui-s3-seed" {
+		t.Fatalf("the S3 download must land flat with exact bytes: %q %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(dl, "tui")); !os.IsNotExist(err) {
+		t.Fatalf("the key's prefix must not nest under the destination: %v", err)
+	}
+
+	// The d verb's prompt feeds the same shaping: the typed destination
+	// runs the same items and the file lands flat there too.
+	dl2 := filepath.Join(t.TempDir(), "dl2")
+	if err := os.MkdirAll(dl2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'd'})
+	waitModal(t, app, "Download")
+	app.handle(KeyEvent{Key: KeyRune, Rune: 'u', Mod: ModCtrl})
+	typeKeys(t, app, dl2)
+	app.handle(KeyEvent{Key: KeyEnter})
+	x = waitXfer(t, app, b, 1)
+	if x.Err != "" || !x.Done {
+		t.Fatalf("the prompted S3 download verdict wrong: %+v", x)
+	}
+	if got, err := os.ReadFile(filepath.Join(dl2, "seed.txt")); err != nil || string(got) != "tui-s3-seed" {
+		t.Fatalf("the prompted S3 download must land flat with exact bytes: %q %v", got, err)
+	}
 }
 
 // TestBrowserNavFoldReset pins the navigation fold law the battery
 // found under the wheel: the fold (grid Off) survives same-view
 // reloads — the 100M-object gesture — but every view change (descent,
-// ascent, :cd) opens the new listing from its top. A fold carried at
-// the wheel floor into a two-row descended listing bounds-clamped into
-// hiding the child's first row entirely above the fold. Every leg
-// carries the fold at an Off that bounds-clamping alone would keep,
-// so the Off==0 asserts name the reset, not the clamp.
+// ascent, :cd) opens the new listing from its top, selection included. A
+// fold carried at the wheel floor into a two-row descended listing
+// bounds-clamped into hiding the child's first row entirely above the
+// fold. Every leg carries the fold at an Off that bounds-clamping alone
+// would keep, so the Off==0 asserts name the reset, not the clamp; and
+// the same-view legs run on a listing long enough that no clamp could
+// explain the fold surviving.
 func TestBrowserNavFoldReset(t *testing.T) {
-	cfg := t.TempDir()
-	blob, err := json.Marshal(map[string]any{
-		"sources": []profile.Source{{
-			ID: "s", Name: "s", Type: profile.TypeS3,
-			S3: &profile.Profile{Endpoint: "http://127.0.0.1:1", AccessKeyID: "k", SecretKey: "s", Region: "us-east-1", PathStyle: true},
-		}},
-	})
-	if err != nil {
-		t.Fatal(err)
+	fake := apitest.NewFakeS3("bkt")
+	for i := range 26 {
+		fake.Objects[fmt.Sprintf("b%02d", i)] = map[string]string{}
 	}
-	if err := os.WriteFile(filepath.Join(cfg, "profiles.json"), blob, 0o600); err != nil {
-		t.Fatal(err)
+	for i := range 30 {
+		fake.Seed("bkt", fmt.Sprintf("f%02d.txt", i), "x")
 	}
-	t.Setenv("S3B_CONFIG", cfg)
-	t.Setenv("S3B_NO_KEYRING", "1")
-	t.Setenv("S3B_TUI_SIZE", "100x24")
-	app, err := NewApp()
-	if err != nil {
-		t.Fatal(err)
+	fake.Seed("bkt", "other.txt", "o")
+	for _, n := range []string{"seed", "one", "two"} {
+		fake.Seed("bkt", "tui/"+n+".txt", n)
 	}
-	store, err := profile.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := NewBrowser(app, store, "1.2.0-test")
-	app.SetRoot(b)
-	app.resizeRoot()
-	t.Cleanup(b.Close)
-	t.Cleanup(app.term.Close)
+	app, b, _ := newTestBrowser(t, seedS3(t, fake, "lab"))
 
-	b.bucket, b.prefix = "bkt", ""
-	listAs := func(es ...listing.Entry) {
-		b.entries = es
-		b.applyView()
-		pumpEvents(t, app)
-	}
+	waitRows(t, app, b, 27) // the account view: bkt + b00..b25
+	draw(t, app, b)         // the grid rect must be laid out for the clamp math
+	walkTo(t, app, b, "bkt")
 
-	// Descent: the fold carried at 1 must open the 3-row child at 0.
-	listAs(
-		listing.Entry{Key: "tui/", Name: "tui", IsDir: true},
-		listing.Entry{Key: "readme.md", Name: "readme.md"},
-	)
-	b.grid.Sel = 0
-	b.grid.Off = 1
+	// Descent: the fold carried at 5 must open the 32-row bucket at 0,
+	// its selection at the first row — not at the index "bkt" had.
+	b.grid.Off = 5
 	app.handle(KeyEvent{Key: KeyEnter})
-	if b.prefix != "tui/" {
-		t.Fatalf("descent must seat prefix form, got %q", b.prefix)
+	if b.grid.Off != 0 || b.grid.Sel != -1 {
+		t.Fatalf("descent must open the child at the top, Off=%d Sel=%d", b.grid.Off, b.grid.Sel)
 	}
-	listAs(
-		listing.Entry{Key: "tui/seed.txt", Name: "seed.txt"},
-		listing.Entry{Key: "tui/one.txt", Name: "one.txt"},
-		listing.Entry{Key: "tui/two.txt", Name: "two.txt"},
-	)
+	waitRows(t, app, b, 32)
+	if b.grid.Off != 0 || b.grid.Sel != 0 {
+		t.Fatalf("the landed child must sit at the top, Off=%d Sel=%d", b.grid.Off, b.grid.Sel)
+	}
+	if !strings.Contains(nameOf(b, 0), "tui") {
+		t.Fatalf("the first row must be the folder, got %s", rowNames(b))
+	}
+
+	// Into tui (3 rows): Off=5 would clamp to 2, so 0 names the reset.
+	b.grid.Off = 5
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 3)
 	if b.grid.Off != 0 {
 		t.Fatalf("descent must open the child at the top, Off=%d", b.grid.Off)
 	}
@@ -696,23 +888,15 @@ func TestBrowserNavFoldReset(t *testing.T) {
 	// Ascent: the fold carried at 2 must open the parent at 0.
 	b.grid.Off = 2
 	app.handle(KeyEvent{Key: KeyBackspace})
-	if b.prefix != "" {
-		t.Fatalf("ascent must return to the bucket root, got %q", b.prefix)
-	}
-	listAs(
-		listing.Entry{Key: "tui/", Name: "tui", IsDir: true},
-		listing.Entry{Key: "readme.md", Name: "readme.md"},
-		listing.Entry{Key: "other.txt", Name: "other.txt"},
-	)
+	waitRows(t, app, b, 32)
 	if b.grid.Off != 0 {
 		t.Fatalf("ascent must open the parent at the top, Off=%d", b.grid.Off)
 	}
 
 	// :cd — the command-bar road resets too.
 	b.grid.Off = 2
-	typeKeys(t, app, ":cd tui")
-	app.handle(KeyEvent{Key: KeyEnter})
-	pumpEvents(t, app)
+	enterCommand(t, app, "cd tui")
+	waitRows(t, app, b, 3)
 	if b.prefix != "tui/" {
 		t.Fatalf(":cd must seat the target, got %q", b.prefix)
 	}
@@ -720,30 +904,41 @@ func TestBrowserNavFoldReset(t *testing.T) {
 		t.Fatalf(":cd must open the target at the top, Off=%d", b.grid.Off)
 	}
 
-	// Same-view refreshes keep the fold: F5, r, :refresh — the dead
-	// endpoint's errored listings never SetRows, so the fold is the
-	// only thing that could move it, and none of these do.
+	// Same-view refreshes keep the fold AND the selection: F5, r,
+	// :refresh on the 32-row bucket root — a streamed re-list must never
+	// pass through an empty grid that clamps the fold to zero.
+	enterCommand(t, app, "cd s3://bkt")
+	waitRows(t, app, b, 32)
 	b.grid.Off = 5
+	b.grid.Sel = 7
 	app.handle(KeyEvent{Key: KeyF5})
+	waitRows(t, app, b, 32)
+	if b.grid.Off != 5 || b.grid.Sel != 7 {
+		t.Fatalf("F5 must keep the fold and the selection, Off=%d Sel=%d", b.grid.Off, b.grid.Sel)
+	}
 	app.handle(key('r'))
-	typeKeys(t, app, ":refresh")
-	app.handle(KeyEvent{Key: KeyEnter})
-	pumpEvents(t, app)
+	waitRows(t, app, b, 32)
 	if b.grid.Off != 5 {
-		t.Fatalf("same-view refreshes must keep the fold, Off=%d", b.grid.Off)
+		t.Fatalf("r must keep the fold, Off=%d", b.grid.Off)
+	}
+	enterCommand(t, app, "refresh")
+	waitRows(t, app, b, 32)
+	if b.grid.Off != 5 {
+		t.Fatalf(":refresh must keep the fold, Off=%d", b.grid.Off)
 	}
 
 	// The account-root refusal is a same-view reload — the fold stays.
-	b.bucket, b.prefix = "", ""
+	enterCommand(t, app, "cd s3://")
+	waitRows(t, app, b, 27)
 	b.grid.Off = 5
 	app.handle(KeyEvent{Key: KeyBackspace})
-	pumpEvents(t, app)
-	if b.grid.Off != 5 {
-		t.Fatalf("the root refusal must keep the fold, Off=%d", b.grid.Off)
+	waitRows(t, app, b, 27)
+	if b.grid.Off != 5 || b.toast != "already at the account root" {
+		t.Fatalf("the root refusal must keep the fold, Off=%d toast=%q", b.grid.Off, b.toast)
 	}
 }
 
-// TestTuiObjectKeyLaw pins the object-key half of the JoinKey contract.
+// TestTuiObjectKeyLaw pins the object-key half of the key contract.
 // Prefixes ride prefix form (descent, :cd — pinned above), but KEYS must
 // not: an upload composed as "dir/name/" lands as a folder marker whose
 // bytes hide behind a synthetic directory, and mkdir's marker doubled
@@ -764,15 +959,166 @@ func TestTuiObjectKeyLaw(t *testing.T) {
 	if got := objKey("", ""); got != "" {
 		t.Fatalf("objKey of nothing must be empty, got %q", got)
 	}
+	if got := prefixForm("tui/", "sub"); got != "tui/sub/" {
+		t.Fatalf("prefixForm must answer exactly one trailing slash, got %q", got)
+	}
+	if got := prefixForm(""); got != "" {
+		t.Fatalf("prefixForm of nothing must stay empty, got %q", got)
+	}
+	for in, want := range map[string]string{
+		"/":         "/",
+		"":          "/",
+		"a\\b\\c":   "/a/b/c",
+		"/a//b/../": "/a",
+		"a/":        "/a",
+	} {
+		if got := cleanRemote(in); got != want {
+			t.Errorf("cleanRemote(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// downloadItems composes what each engine's verb takes: the S3
+	// download items carry the listing's own Key with the file's NAME
+	// as the local override (the service's DownloadRefs law — a file
+	// lands flat in the destination; a path in Local would nest under
+	// it segment by segment, the containment law, and the TUI-08 walk
+	// found the bytes under dest/C_/…/seed.txt), a remote cross
+	// transfer the anchored path.
+	dl, xi := downloadItems("lab", "bkt", "tui/", []listing.Entry{{Key: "tui/f.txt", Name: "f.txt", Size: 3}})
+	if len(dl) != 1 || dl[0].Key != "tui/f.txt" || dl[0].Local != "f.txt" || dl[0].Size != 3 {
+		t.Fatalf("S3 download items wrong: %+v", dl)
+	}
+	if len(xi) != 1 || xi[0].Source != "lab" || xi[0].Bucket != "bkt" || xi[0].Key != "tui/f.txt" {
+		t.Fatalf("S3 cross items wrong: %+v", xi)
+	}
+	_, xi = downloadItems("lab", "", "/tui", []listing.Entry{{Name: "f.txt", Size: 3}})
+	if len(xi) != 1 || xi[0].Key != "/tui/f.txt" {
+		t.Fatalf("remote cross items must carry the anchored path, got %+v", xi)
+	}
 
 	// copyMarked composes clip keys through the real seat — the one
-	// synchronous verb site, observable without a store behind it.
+	// synchronous verb site, observable without a wire behind it.
+	fake := apitest.NewFakeS3("bkt")
+	app, b, _ := newTestBrowser(t, seedS3(t, fake, "lab"))
+	waitRows(t, app, b, 1)
+	b.bucket, b.prefix = "bkt", "tui/"
+	b.entries = []listing.Entry{{Key: "tui/f.txt", Name: "f.txt"}}
+	b.applyView()
+	b.grid.Marks[0] = true
+	pumpEvents(t, app)
+	b.copyMarked()
+	if len(b.clip) != 1 || b.clip[0].key != "tui/f.txt" || b.clip[0].bucket != "bkt" {
+		t.Fatalf("copy must carry a slash-free object key, got %+v", b.clip)
+	}
+	if !b.toastOk || !strings.Contains(b.toast, "copied 1") {
+		t.Fatalf("copy must toast the count, got %q", b.toast)
+	}
+}
+
+// TestMarkSurvivalLaw pins the mark set across re-lists: a same-view
+// re-list keeps the TRUE marks (by key — a listing landing mid-batch must
+// not drop the batch, whatever the new listing's order) and never marks
+// the selected row. The first A1 battery walk found the opposite:
+// applyView read the batch through MarkedRows, whose selected-row
+// fallback is the verbs' "acts on what you see" law, so every re-list
+// marked the selection — and Del on a freshly selected row asked about
+// the row selected before it, c copied the wrong file. A view change
+// drops the batch with its rows.
+func TestMarkSurvivalLaw(t *testing.T) {
+	app, b, _, root := newLocalBrowser(t)
+	waitRows(t, app, b, 4) // docs, alpha.txt, beta.bin, gamma.md
+	if got := b.grid.MarkedRows(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("an unmarked listing acts on the selected row only: %v", got)
+	}
+	app.handle(KeyEvent{Key: KeyF5}) // a re-list alone marks nothing
+	waitRows(t, app, b, 4)
+	if len(b.grid.MarkedRows()) != 1 || b.grid.MarkedRows()[0] != 0 || len(b.grid.Marks) != 0 {
+		t.Fatalf("a re-list must not turn the selection into a mark: marks=%v rows=%v", b.grid.Marks, b.grid.MarkedRows())
+	}
+	// Space marks the selected row and advances — two marks: docs and
+	// alpha.txt, the selection landing on beta.bin.
+	app.handle(KeyEvent{Key: KeyRune, Rune: ' '})
+	app.handle(KeyEvent{Key: KeyRune, Rune: ' '})
+	if got := b.grid.MarkedRows(); len(got) != 2 || got[0] != 0 || got[1] != 1 {
+		t.Fatalf("two Space presses must mark two rows in order: %v", got)
+	}
+	// A file written outside the app lands between the marked files on the
+	// next re-list: the batch survives BY KEY while its indexes move.
+	if err := os.WriteFile(filepath.Join(root, "aaa.txt"), []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app.handle(KeyEvent{Key: KeyF5})
+	waitRows(t, app, b, 5)
+	if len(b.grid.Marks) != 2 || !b.grid.Marks[0] || !b.grid.Marks[2] {
+		t.Fatalf("the batch must follow its keys (docs 0, alpha.txt 2): marks=%v rows=%s", b.grid.Marks, rowNames(b))
+	}
+	// A view change drops the batch: the descent lists docs alone.
+	app.handle(KeyEvent{Key: KeyHome})
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 1)
+	if len(b.grid.Marks) != 0 {
+		t.Fatalf("a view change must drop the batch: marks=%v", b.grid.Marks)
+	}
+	// The law the walk pressed: back at the root with nothing marked, a
+	// freshly selected row is Del's one victim — never the row selected
+	// before it.
+	app.handle(KeyEvent{Key: KeyBackspace})
+	waitRows(t, app, b, 5)
+	app.handle(KeyEvent{Key: KeyEnd}) // gamma.md
+	if nameOf(b, b.grid.Sel) != "gamma.md" {
+		t.Fatalf("End must seat the last row, got %q", nameOf(b, b.grid.Sel))
+	}
+	app.handle(KeyEvent{Key: KeyDelete})
+	ask := waitReady(t, app)
+	if len(ask.ents) != 1 || ask.ents[0].Name != "gamma.md" {
+		t.Fatalf("Del must name the selected row, got %+v", ask.ents)
+	}
+	app.handle(KeyEvent{Key: KeyEsc})
+	if app.TopModal() != nil {
+		t.Fatal("Esc must close the dialog")
+	}
+}
+
+func TestBrowserNoSources(t *testing.T) {
+	app, b, _ := newTestBrowser(t, nil)
+	if b.toast == "" || b.toastOk || !strings.Contains(b.toast, "No sources yet") {
+		t.Fatalf("empty registry must greet with a hint, got %q ok=%v", b.toast, b.toastOk)
+	}
+	waitLegacy(t, app, b, 0) // an empty (absent) profiles.json counts 0: the hint stays generic
+	if !strings.Contains(b.toast, "seats the profiles.json sources") {
+		t.Fatalf("a zero count must keep the generic hint, got %q", b.toast)
+	}
+	if FindText(draw(t, app, b), "No sources yet") < 0 {
+		t.Fatal("the empty hint must reach the frame")
+	}
+	// Keying an engine verb with no source must refuse, not panic.
+	app.handle(key('u'))
+	if app.TopModal() != nil || b.toast != "no source selected" {
+		t.Fatalf("upload prompt must not open without a source: modal=%v toast=%q", app.TopModal(), b.toast)
+	}
+	app.handle(KeyEvent{Key: KeyDelete})
+	if app.TopModal() != nil || b.toast != "nothing selected" {
+		t.Fatalf("delete must refuse with nothing selected: modal=%v toast=%q", app.TopModal(), b.toast)
+	}
+	// The legacy bridge is honest about an empty CLI-era store too.
+	enterCommand(t, app, "import-legacy")
+	if got := waitToast(t, app, b, "no legacy sources found in profiles.json"); b.toastOk {
+		t.Fatalf("import with no legacy store must warn, got %q ok=%v", got, b.toastOk)
+	}
+	if len(b.sources) != 0 {
+		t.Fatalf("nothing may be seated from an empty store, got %d", len(b.sources))
+	}
+}
+
+// TestLegacyImport pins the bridge from the CLI era: the TUI never seeds
+// profiles.json silently (the CLI did), the hint names the on-disk
+// count, and :import-legacy seats every source in the SESSION registry
+// (SaveSource) — the user saves to a profile file when ready.
+func TestLegacyImport(t *testing.T) {
+	root := t.TempDir()
+	seedFiles(t, root)
 	cfg := t.TempDir()
 	blob, err := json.Marshal(map[string]any{
-		"sources": []profile.Source{{
-			ID: "s", Name: "s", Type: profile.TypeS3,
-			S3: &profile.Profile{Endpoint: "http://127.0.0.1:1", AccessKeyID: "k", SecretKey: "s", Region: "us-east-1", PathStyle: true},
-		}},
+		"sources": []profile.Source{{ID: "lab", Name: "lab", Type: profile.TypeLocal, LocalRoot: root}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -780,63 +1126,210 @@ func TestTuiObjectKeyLaw(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfg, "profiles.json"), blob, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("S3B_CONFIG", cfg)
-	t.Setenv("S3B_NO_KEYRING", "1")
-	t.Setenv("S3B_TUI_SIZE", "100x24")
-	app, err := NewApp()
-	if err != nil {
-		t.Fatal(err)
+	testEnvAt(t, cfg)
+	app, b, _ := bootBrowser(t, nil)
+
+	waitLegacy(t, app, b, 1) // the count lands off-loop and re-words the hint
+	if !strings.Contains(b.toast, "seats 1 source(s) from profiles.json") || b.toastOk {
+		t.Fatalf("the hint must name the on-disk count, got %q ok=%v", b.toast, b.toastOk)
 	}
-	store, err := profile.Load()
-	if err != nil {
-		t.Fatal(err)
+	if len(b.sources) != 0 {
+		t.Fatal("profiles.json must never seat a source silently")
 	}
-	b := NewBrowser(app, store, "1.2.0-test")
-	app.SetRoot(b)
-	app.resizeRoot()
-	t.Cleanup(b.Close)
-	t.Cleanup(app.term.Close)
-	b.bucket, b.prefix = "bkt", "tui/"
-	b.entries = []listing.Entry{{Key: "tui/f.txt", Name: "f.txt"}}
-	b.applyView()
-	b.grid.Marks[0] = true
-	pumpEvents(t, app)
-	b.copyMarked()
-	if len(b.clip) != 1 || b.clip[0].key != "tui/f.txt" {
-		t.Fatalf("copy must carry a slash-free object key, got %+v", b.clip)
+	enterCommand(t, app, "import-legacy")
+	got := waitToast(t, app, b, "imported 1 source(s)")
+	if !b.toastOk || !strings.Contains(got, "session only") {
+		t.Fatalf("the import toast must say what happened and where, got %q ok=%v", got, b.toastOk)
+	}
+	waitRows(t, app, b, 4)
+	if !b.seated() || len(b.sources) != 1 || b.sources[0].Name != "lab" {
+		t.Fatalf("the import must seat the legacy source: seated=%v sources=%+v", b.seated(), b.sources)
+	}
+	if b.legacyN != 0 {
+		t.Fatalf("a seated legacy source is no longer pending, got %d", b.legacyN)
+	}
+	// A second import re-saves the same source: same name, same seat.
+	b.toast = ""
+	enterCommand(t, app, "import-legacy")
+	waitToast(t, app, b, "imported 1 source(s)")
+	waitRows(t, app, b, 4)
+	if len(b.sources) != 1 {
+		t.Fatalf("re-import must not duplicate, got %d", len(b.sources))
 	}
 }
 
-func TestBrowserNoSources(t *testing.T) {
-	cfg := t.TempDir()
-	if err := os.WriteFile(filepath.Join(cfg, "profiles.json"), []byte(`{"sources":[]}`), 0o600); err != nil {
-		t.Fatal(err)
+// TestDeleteCountThenAct pins the delete dialog's ladder on real S3
+// wire: Delete stays unarmed until the service's count lands (no count,
+// no delete), the armed dialog shows what would go, and above the force
+// threshold the act needs the typed "delete" (L2) — the GUI's law, one
+// implementation.
+func TestDeleteCountThenAct(t *testing.T) {
+	fake := apitest.NewFakeS3("bkt")
+	fake.Seed("bkt", "small.txt", "s")
+	for i := range 51 {
+		fake.Seed("bkt", fmt.Sprintf("many/f%02d.txt", i), "m")
 	}
-	t.Setenv("S3B_CONFIG", cfg)
-	t.Setenv("S3B_NO_KEYRING", "1")
-	t.Setenv("S3B_TUI_SIZE", "100x24")
-	app, err := NewApp()
-	if err != nil {
-		t.Fatal(err)
+	app, b, _ := newTestBrowser(t, seedS3(t, fake, "lab"))
+	waitRows(t, app, b, 1)
+	walkTo(t, app, b, "bkt")
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitRows(t, app, b, 2) // many/, small.txt
+
+	// Unarmed: Enter on Delete before the count lands is a no-op.
+	walkTo(t, app, b, "small.txt")
+	app.handle(KeyEvent{Key: KeyDelete})
+	if lines := draw(t, app, b); FindText(lines, "counting") < 0 {
+		t.Fatalf("the dialog must say it is counting until the preview lands: %q", lines)
 	}
-	store, err := profile.Load()
-	if err != nil {
-		t.Fatal(err)
+	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
+	app.handle(KeyEvent{Key: KeyEnter})
+	if app.TopModal() == nil {
+		t.Fatal("an unarmed Delete must not close the dialog")
 	}
-	b := NewBrowser(app, store, "t")
-	app.SetRoot(b)
-	defer b.Close()
-	defer app.term.Close()
-	if b.toast == "" || b.toastOk {
-		t.Fatalf("empty store must greet with a hint, got %q ok=%v", b.toast, b.toastOk)
+	if len(fake.Keys("bkt")) != 52 {
+		t.Fatalf("an unarmed Delete must delete nothing, got %d keys", len(fake.Keys("bkt")))
+	}
+	ask := waitReady(t, app)
+	if ask.escalate || !strings.Contains(ask.preview, "1 item(s) "+glSep+" 1 object(s), 0 folder(s)") {
+		t.Fatalf("a single object must arm without escalation, got %+v", ask)
+	}
+	app.handle(KeyEvent{Key: KeyEnter}) // focus still on Delete
+	waitToast(t, app, b, "deleted")
+	waitRows(t, app, b, 1)
+	if keys := fake.Keys("bkt"); len(keys) != 51 || keys[0] != "many/f00.txt" {
+		t.Fatalf("the small delete must remove exactly small.txt, got %d keys", len(keys))
+	}
+
+	// L2: 51 objects behind one folder — the typed escalation.
+	walkTo(t, app, b, "many")
+	app.handle(KeyEvent{Key: KeyDelete})
+	ask = waitReady(t, app)
+	if !ask.escalate || !strings.Contains(ask.preview, "51 item(s) "+glSep+" 0 object(s), 1 folder(s)") {
+		t.Fatalf("a 51-object folder must demand the typed escalation, got %+v", ask)
 	}
 	lines := draw(t, app, b)
-	if FindText(lines, "No sources yet") < 0 {
-		t.Fatal("the empty hint must reach the frame")
+	if FindText(lines, `Type "delete" to confirm:`) < 0 || FindText(lines, "51 item(s)") < 0 {
+		t.Fatalf("the escalated dialog must show its counts and the typed demand: %q", lines)
 	}
-	// Keying an engine verb with no source must refuse, not panic.
-	app.handle(key('u'))
+	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
+	app.handle(KeyEvent{Key: KeyEnter})
+	if app.TopModal() == nil || len(fake.Keys("bkt")) != 51 {
+		t.Fatal("Delete without the typed word must refuse and keep the dialog")
+	}
+	typeKeys(t, app, "dele") // routed into the dialog's input
+	app.handle(KeyEvent{Key: KeyEnter})
+	if app.TopModal() == nil || len(fake.Keys("bkt")) != 51 {
+		t.Fatal("a partial word must refuse too")
+	}
+	typeKeys(t, app, "te")
+	app.handle(KeyEvent{Key: KeyEnter})
+	waitToast(t, app, b, "deleted")
+	waitRows(t, app, b, 0)
+	if keys := fake.Keys("bkt"); len(keys) != 0 {
+		t.Fatalf("the typed L2 must delete the folder's 51 objects, got %d left", len(keys))
+	}
+	// Both deletes rode the wire: small.txt, the 51 objects and the
+	// folder's own marker key (delete-only marker inclusion — a no-op
+	// on a store that never had one, a ghost-row cure on one that did).
+	if del := fake.DeletedKeys(); len(del) != 53 {
+		t.Fatalf("both deletes must ride the wire (53 keys), got %d: %v", len(del), del)
+	}
+
+	// The count-phase cancel: Esc while counting closes the dialog and
+	// the late verdict lands nowhere.
+	fake.Seed("bkt", "late.txt", "l")
+	app.handle(KeyEvent{Key: KeyF5})
+	waitRows(t, app, b, 1)
+	app.handle(KeyEvent{Key: KeyDelete})
+	app.handle(KeyEvent{Key: KeyEsc})
 	if app.TopModal() != nil {
-		t.Fatal("upload prompt must not open without a source")
+		t.Fatal("Esc must cancel the dialog while it counts")
+	}
+	pumpEvents(t, app)
+	if len(fake.Keys("bkt")) != 1 {
+		t.Fatal("a canceled dialog must never delete")
+	}
+}
+
+// TestTransferConflictPolicy pins the conflict ladder on a real local
+// engine: a destination that already exists is never overwritten
+// silently — Cancel is the safe default, Skip keeps the occupant,
+// Overwrite replaces it, Rename keeps both.
+func TestTransferConflictPolicy(t *testing.T) {
+	app, b, _, root := newLocalBrowser(t)
+	src := t.TempDir()
+	p := filepath.Join(src, "alpha.txt")
+	if err := os.WriteFile(p, []byte("REPLACED!"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	occupant := filepath.Join(root, "alpha.txt")
+
+	// Cancel: the safe default — nothing moves. The conflict verdict
+	// lands off-loop, so every leg waits for the dialog before keying.
+	b.upload(p)
+	m := waitModal(t, app, "Conflict")
+	if got := strings.Join(buttonLabels(m), ","); got != "Cancel,Skip,Overwrite,Rename" {
+		t.Fatalf("the conflict ladder must be Cancel / Skip / Overwrite / Rename, got %s", got)
+	}
+	if lines := draw(t, app, b); FindText(lines, "1 item(s) already exist at the destination.") < 0 {
+		t.Fatalf("the conflict dialog must name the count: %q", lines)
+	}
+	app.handle(KeyEvent{Key: KeyEnter}) // Cancel
+	if app.TopModal() != nil || len(b.xfer) != 0 {
+		t.Fatalf("Cancel must close the dialog and start nothing: modal=%v rows=%d", app.TopModal(), len(b.xfer))
+	}
+	pumpEvents(t, app)
+	if data, _ := os.ReadFile(occupant); string(data) != strings.Repeat("x", 12) {
+		t.Fatalf("Cancel must leave the occupant intact, got %q", data)
+	}
+
+	// pickConflict answers the dialog with the button `tabs` Tab presses
+	// away from the focused default (Cancel).
+	pickConflict := func(tabs int) {
+		waitModal(t, app, "Conflict")
+		for range tabs {
+			app.handle(KeyEvent{Key: KeyTab})
+		}
+		app.handle(KeyEvent{Key: KeyEnter})
+	}
+
+	// Skip: the transfer runs and keeps the occupant.
+	b.upload(p)
+	pickConflict(1) // → Skip
+	x := waitXfer(t, app, b, 0)
+	if x.Err != "" || !x.Done {
+		t.Fatalf("a skipped transfer still settles, got %+v", x)
+	}
+	waitRows(t, app, b, 4)
+	if data, _ := os.ReadFile(occupant); string(data) != strings.Repeat("x", 12) {
+		t.Fatalf("Skip must keep the occupant, got %q", data)
+	}
+
+	// Overwrite: the only road that replaces.
+	b.upload(p)
+	pickConflict(2) // → Overwrite
+	x = waitXfer(t, app, b, 1)
+	if x.Err != "" || !x.Done {
+		t.Fatalf("overwrite transfer verdict wrong: %+v", x)
+	}
+	waitRows(t, app, b, 4)
+	if data, _ := os.ReadFile(occupant); string(data) != "REPLACED!" {
+		t.Fatalf("Overwrite must replace the occupant, got %q", data)
+	}
+
+	// Rename: both stay.
+	b.upload(p)
+	pickConflict(3) // → Rename
+	x = waitXfer(t, app, b, 2)
+	if x.Err != "" || !x.Done {
+		t.Fatalf("rename transfer verdict wrong: %+v", x)
+	}
+	waitRows(t, app, b, 5)
+	if data, _ := os.ReadFile(occupant); string(data) != "REPLACED!" {
+		t.Fatalf("Rename must keep the occupant, got %q", data)
+	}
+	names := rowNames(b)
+	if n := strings.Count(names, "alpha"); n != 2 {
+		t.Fatalf("Rename must land a second alpha row, got %s", names)
 	}
 }

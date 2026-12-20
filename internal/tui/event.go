@@ -125,4 +125,11 @@ const (
 	MsgSignal  = "signal"  // SIGHUP/SIGTERM/SIGINT: Data = os.Signal — Run returns *SignalExit
 	MsgSuspend = "suspend" // Ctrl+Z / SIGTSTP (unix): restore the terminal, stop, re-enter on continue
 	MsgResume  = "resume"  // SIGCONT after an external stop: re-enter raw mode and repaint
+
+	// The service-layer bridge (one service, two faces). All three are
+	// consumed by the App before onMsg runs.
+	MsgGoDone  = "go-done" // App.Go's verdict: Data = goResult — then runs on the loop goroutine
+	MsgEngine  = "engine"  // service-layer nudge: the mailbox holds EngineEvents to drain
+	MsgHandoff = "handoff" // terminal handoff: Data = *handoffReq — fn runs on the loop with the terminal
+	MsgClip    = "clip"    // clipboard text to publish (OSC 52): Data = string
 )

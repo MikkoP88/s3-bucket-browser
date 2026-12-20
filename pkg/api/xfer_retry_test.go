@@ -87,14 +87,14 @@ func TestRetryUploadFailedItems(t *testing.T) {
 	retryTuning(t, a)
 
 	f := newFakeS3("up")
-	if err := a.SaveSource(fakeS3Source("upsrc", f.serve(t))); err != nil {
+	if err := a.SaveSource(fakeS3Source("upsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetViewSource("upsrc"); err != nil {
 		t.Fatal(err)
 	}
 	paths := writeFiles(t, t.TempDir(), "good.txt", "bad.txt")
-	f.fault("PUT", "up", "bad.txt", 1)
+	f.Fault("PUT", "up", "bad.txt", 1)
 
 	id, ji := mustUpload(t, a, paths, "up", PolicyOverwrite)
 	if ji.Status != JobError || ji.FailedFiles != 1 || ji.DoneFiles != 1 {
@@ -108,7 +108,7 @@ func TestRetryUploadFailedItems(t *testing.T) {
 	if ji2.Status != JobDone || ji2.TotalFiles != 1 || ji2.DoneFiles != 1 {
 		t.Fatalf("retry job = %+v, want exactly the failed file retried and landed", ji2)
 	}
-	if got := f.keys("up"); len(got) != 2 || got[0] != "bad.txt" || got[1] != "good.txt" {
+	if got := f.Keys("up"); len(got) != 2 || got[0] != "bad.txt" || got[1] != "good.txt" {
 		t.Fatalf("bucket keys = %v, want both files landed", got)
 	}
 	// The original row keeps its verdict — retry never rewrites history.
@@ -158,7 +158,7 @@ func TestRetryNothingFailed(t *testing.T) {
 	retryTuning(t, a)
 
 	f := newFakeS3("up")
-	if err := a.SaveSource(fakeS3Source("upsrc", f.serve(t))); err != nil {
+	if err := a.SaveSource(fakeS3Source("upsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetViewSource("upsrc"); err != nil {
@@ -216,7 +216,7 @@ func TestRetryCanceledResumesUnfinished(t *testing.T) {
 	if ji2.Status != JobDone || ji2.TotalFiles != 2 {
 		t.Fatalf("retry job = %+v, want the two unfinished files resumed and landed", ji2)
 	}
-	if got := blk.fakeS3.keys("up"); len(got) != 3 {
+	if got := blk.fakeS3.Keys("up"); len(got) != 3 {
 		t.Fatalf("bucket keys = %v, want all three files landed after the resume", got)
 	}
 }
@@ -338,16 +338,16 @@ func TestRetryDownloadFailedItems(t *testing.T) {
 	retryTuning(t, a)
 
 	f := newFakeS3("dn")
-	f.seed("dn", "fine.txt", "fine")
-	f.seed("dn", "broken.txt", "broken")
-	if err := a.SaveSource(fakeS3Source("dnsrc", f.serve(t))); err != nil {
+	f.Seed("dn", "fine.txt", "fine")
+	f.Seed("dn", "broken.txt", "broken")
+	if err := a.SaveSource(fakeS3Source("dnsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetViewSource("dnsrc"); err != nil {
 		t.Fatal(err)
 	}
 	dest := t.TempDir()
-	f.fault("GET", "dn", "broken.txt", 1)
+	f.Fault("GET", "dn", "broken.txt", 1)
 	id, err := a.Download("dn", []DownloadItem{{Key: "fine.txt", Size: 4}, {Key: "broken.txt", Size: 6}}, dest, PolicyOverwrite, 0, nil)
 	if err != nil {
 		t.Fatal(err)

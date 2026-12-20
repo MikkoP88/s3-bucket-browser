@@ -52,9 +52,9 @@ func adminLogRig(t *testing.T) (*App, *fakeS3) {
 	f := newFakeS3("docs")
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	f.mu.Lock()
-	f.url = srv.URL
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.URL = srv.URL
+	f.Mu.Unlock()
 	if err := a.SaveSource(fakeS3Source("adminbox", srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +148,8 @@ func TestAdminSettersLogEachVerb(t *testing.T) {
 		"PUT encryption docs", "DELETE encryption docs", "PUT public-access-block docs",
 		"PUT website docs", "DELETE website docs", "PUT tagging docs", "DELETE tagging docs",
 	} {
-		if !slices.Contains(f.adminLandings(), want) {
-			t.Errorf("wire never saw %q (landed: %v)", want, f.adminLandings())
+		if !slices.Contains(f.AdminLandings(), want) {
+			t.Errorf("wire never saw %q (landed: %v)", want, f.AdminLandings())
 		}
 	}
 }
@@ -158,7 +158,7 @@ func TestAdminSettersLogEachVerb(t *testing.T) {
 func TestAdminSetterFailureLogsError(t *testing.T) {
 	a, f := adminLogRig(t)
 	mu, lines := captureLogLines(t)
-	f.fault("PUT", "docs", "policy", 5) // outlasts the SDK retryer's attempts
+	f.Fault("PUT", "docs", "policy", 5) // outlasts the SDK retryer's attempts
 
 	if err := a.PutBucketPolicy("docs", `{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::docs/*"}]}`); err == nil {
 		t.Fatal("faulted policy PUT succeeded — the fault never fired")

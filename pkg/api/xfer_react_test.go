@@ -58,9 +58,9 @@ func (s *reactS3) serve(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
-	s.fakeS3.mu.Lock()
-	s.fakeS3.url = srv.URL
-	s.fakeS3.mu.Unlock()
+	s.fakeS3.Mu.Lock()
+	s.fakeS3.URL = srv.URL
+	s.fakeS3.Mu.Unlock()
 	return srv.URL
 }
 
@@ -115,7 +115,7 @@ func reactApp(t *testing.T, s *reactS3) *App {
 // lands, the totals seat, and the file arrives.
 func TestTransferCrossRegistersInstantly(t *testing.T) {
 	s := &reactS3{fakeS3: newFakeS3("up"), delay: 400 * time.Millisecond, counts: map[string]int{}}
-	s.seed("up", "big.bin", "hello world")
+	s.Seed("up", "big.bin", "hello world")
 	a := reactApp(t, s)
 
 	dest := XferDest{Kind: "local", Dir: t.TempDir()}
@@ -162,7 +162,7 @@ func TestTransferCrossRegistersInstantly(t *testing.T) {
 // parked request would have answered, and nothing lands.
 func TestTransferCrossCancelDuringPlanning(t *testing.T) {
 	s := &reactS3{fakeS3: newFakeS3("up"), delay: 5 * time.Second, counts: map[string]int{}}
-	s.seed("up", "big.bin", "hello world")
+	s.Seed("up", "big.bin", "hello world")
 	a := reactApp(t, s)
 
 	dest := XferDest{Kind: "local", Dir: t.TempDir()}
@@ -190,9 +190,9 @@ func TestTransferCrossCancelDuringPlanning(t *testing.T) {
 // is single-use.
 func TestPlanMemoHandsCheckToStart(t *testing.T) {
 	s := &reactS3{fakeS3: newFakeS3("up"), counts: map[string]int{}}
-	s.seed("up", "docs/a.txt", "alpha")
-	s.seed("up", "docs/b.txt", "bravo")
-	s.seed("up", "docs/c.txt", "charlie")
+	s.Seed("up", "docs/a.txt", "alpha")
+	s.Seed("up", "docs/b.txt", "bravo")
+	s.Seed("up", "docs/c.txt", "charlie")
 	a := reactApp(t, s)
 
 	items := []XferItem{{Bucket: "up", Key: "docs/", IsDir: true}}
@@ -238,7 +238,7 @@ func TestPlanMemoHandsCheckToStart(t *testing.T) {
 func TestCheckConflictsProbesReportCollisions(t *testing.T) {
 	s := &reactS3{fakeS3: newFakeS3("up"), counts: map[string]int{}}
 	for i := 0; i < 16; i++ {
-		s.seed("up", nameN("set/a", ".txt", i), "payload-"+string(rune('a'+i)))
+		s.Seed("up", nameN("set/a", ".txt", i), "payload-"+string(rune('a'+i)))
 	}
 	a := reactApp(t, s)
 

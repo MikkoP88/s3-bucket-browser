@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -75,6 +76,59 @@ func TestTryLockBounded(t *testing.T) {
 		t.Fatalf("TryLockBounded after the holder released: %v", err)
 	}
 	won()
+}
+
+// TestTryLockOutlastsReleaseInFlight hammers the instant a release is in
+// flight: on Windows the release closes its handle and then removes the
+// lock file, and a taker opening in that window used to meet the
+// remover's own handle (a sharing violation) or a file already
+// delete-pending (access denied) — an open error, not a verdict about
+// the lock, which the bounded wait answered at once (the suite's own
+// rig met both shapes and dropped the line a sibling window meant to
+// write). Under a churner taking and releasing the lock as fast as it
+// can, every taker now answers ErrLocked or wins — never another error.
+func TestTryLockOutlastsReleaseInFlight(t *testing.T) {
+	dir := t.TempDir()
+	name := filepath.Join(dir, "race.log.lock")
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if release, err := TryLock(name); err == nil {
+				release()
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
+	})
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	wins, locked := 0, 0
+	for time.Now().Before(deadline) {
+		if release, err := TryLockBounded(name, time.Second); err != nil {
+			t.Fatalf("TryLockBounded must ride out a release in flight, got %v", err)
+		} else {
+			wins++
+			release()
+		}
+		if release, err := TryLock(name); err == nil {
+			wins++
+			release()
+		} else if !errors.Is(err, ErrLocked) {
+			t.Fatalf("TryLock under a release in flight must answer ErrLocked or win, got %v", err)
+		} else {
+			locked++
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if wins == 0 {
+		t.Fatal("the hammer never won the lock — the churner starved the takers, the race was not exercised")
+	}
+	t.Logf("wins=%d locked=%d", wins, locked)
 }
 
 func TestTryLockOverLeftoverLockFile(t *testing.T) {

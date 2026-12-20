@@ -44,9 +44,9 @@ func pauseRigApp(t *testing.T, holdKey string) (*App, *holdFake, *fakeS3) {
 		arrived: make(chan struct{}), release: make(chan struct{})}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	f.mu.Lock()
-	f.url = srv.URL
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.URL = srv.URL
+	f.Mu.Unlock()
 	if err := a.SaveSource(fakeS3Source("pausebox", srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -159,11 +159,11 @@ func TestTransferPauseResume(t *testing.T) {
 	if got := remoteContent(t, f, "a.txt"); got != "alpha" {
 		t.Fatalf("first file = %q, want it landed before the park", got)
 	}
-	if n := len(f.keys("docs")); n != 2 {
+	if n := len(f.Keys("docs")); n != 2 {
 		t.Fatalf("paused wire holds %d file(s), want exactly the two settled — the gate must hold c.txt", n)
 	}
 	time.Sleep(300 * time.Millisecond) // the quiet beat: the gate holds
-	if n := len(f.keys("docs")); n != 2 {
+	if n := len(f.Keys("docs")); n != 2 {
 		t.Fatalf("wire grew to %d file(s) while paused", n)
 	}
 
@@ -238,7 +238,7 @@ func TestTransferPauseThenCancel(t *testing.T) {
 		t.Fatalf("canceled-from-pause job = %d done, want the two settled files only", settled.DoneFiles)
 	}
 	time.Sleep(200 * time.Millisecond) // nothing may move after the settle
-	if len(f.keys("docs")) != 2 {
+	if len(f.Keys("docs")) != 2 {
 		t.Fatalf("wire grew past the two settled files after cancel")
 	}
 }
@@ -350,8 +350,8 @@ func TestTransferPauseMidFile(t *testing.T) {
 	if ji.CurrentSent <= 0 || ji.CurrentSent >= ji.CurrentTotal {
 		t.Fatalf("park boundary = %d/%d, want strictly mid-file", ji.CurrentSent, ji.CurrentTotal)
 	}
-	if len(f.keys("docs")) != 0 {
-		t.Fatalf("wire holds %d object(s) while parked, want none — the file must not land", len(f.keys("docs")))
+	if len(f.Keys("docs")) != 0 {
+		t.Fatalf("wire holds %d object(s) while parked, want none — the file must not land", len(f.Keys("docs")))
 	}
 
 	if !a.ResumeTransfer(id) {

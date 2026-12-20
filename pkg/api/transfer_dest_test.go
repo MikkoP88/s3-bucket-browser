@@ -7,6 +7,9 @@ package api
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,7 +21,7 @@ func TestUploadJobCarriesDest(t *testing.T) {
 	a.Startup(context.Background())
 
 	f := newFakeS3("up")
-	if err := a.SaveSource(fakeS3Source("upsrc", f.serve(t))); err != nil {
+	if err := a.SaveSource(fakeS3Source("upsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetViewSource("upsrc"); err != nil {
@@ -49,8 +52,8 @@ func TestDownloadJobCarriesDest(t *testing.T) {
 	a.Startup(context.Background())
 
 	f := newFakeS3("dn")
-	f.seed("dn", "a.txt", "body")
-	if err := a.SaveSource(fakeS3Source("dnsrc", f.serve(t))); err != nil {
+	f.Seed("dn", "a.txt", "body")
+	if err := a.SaveSource(fakeS3Source("dnsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetViewSource("dnsrc"); err != nil {
@@ -64,6 +67,49 @@ func TestDownloadJobCarriesDest(t *testing.T) {
 	ji := waitXferJob(t, a, id)
 	if want := (XferDest{Kind: "local", Dir: dest}); ji.Dest != want {
 		t.Fatalf("dest = %+v, want %+v", ji.Dest, want)
+	}
+}
+
+// TestDownloadLocalOverrideLaw pins the DownloadItem.Local contract: a
+// relative name lands FLAT in the destination folder (the DownloadRefs
+// law — a file under any key sits directly in destDir), while an
+// anchored override is refused before any job starts — the containment
+// law would nest it segment by segment under destDir and settle "done"
+// with the file nowhere the caller looks (the re-seated TUI shipped its
+// destination path here and found its bytes under dest/C_/…).
+func TestDownloadLocalOverrideLaw(t *testing.T) {
+	a := newTestApp(t)
+	a.Startup(context.Background())
+
+	f := newFakeS3("dl")
+	f.Seed("dl", "sub/f.txt", "body")
+	if err := a.SaveSource(fakeS3Source("dlsrc", f.Serve(t))); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetViewSource("dlsrc"); err != nil {
+		t.Fatal(err)
+	}
+	dest := t.TempDir()
+	for _, anchored := range []string{`C:\dest\f.txt`, "/dest/f.txt", `\\host\share\f.txt`} {
+		_, err := a.Download("dl", []DownloadItem{{Key: "sub/f.txt", Size: 4, Local: anchored}}, dest, PolicyOverwrite, 0, nil)
+		if err == nil || !strings.Contains(err.Error(), "relative to the destination") {
+			t.Fatalf("anchored Local %q must be refused by name, got %v", anchored, err)
+		}
+	}
+	if jobs := a.ActiveTransfers(); len(jobs) != 0 {
+		t.Fatalf("a refused download must start no job, got %+v", jobs)
+	}
+	id, err := a.Download("dl", []DownloadItem{{Key: "sub/f.txt", Size: 4, Local: "f.txt"}}, dest, PolicyOverwrite, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitXferJob(t, a, id)
+	body, err := os.ReadFile(filepath.Join(dest, "f.txt"))
+	if err != nil || string(body) != "body" {
+		t.Fatalf("a relative Local must land flat in dest: %q, %v", body, err)
+	}
+	if _, err := os.Stat(filepath.Join(dest, "sub")); !os.IsNotExist(err) {
+		t.Fatalf("a file's key prefix must not nest under dest: %v", err)
 	}
 }
 
@@ -112,14 +158,14 @@ func TestRetryRestampsDest(t *testing.T) {
 	retryTuning(t, a)
 
 	f := newFakeS3("up")
-	if err := a.SaveSource(fakeS3Source("upsrc", f.serve(t))); err != nil {
+	if err := a.SaveSource(fakeS3Source("upsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetViewSource("upsrc"); err != nil {
 		t.Fatal(err)
 	}
 	paths := writeFiles(t, t.TempDir(), "good.txt", "bad.txt")
-	f.fault("PUT", "up", "bad.txt", 1)
+	f.Fault("PUT", "up", "bad.txt", 1)
 
 	id, ji := mustUpload(t, a, paths, "up", PolicyOverwrite)
 	if ji.Status != JobError || ji.Dest.Dir != "" {

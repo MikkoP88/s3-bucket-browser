@@ -100,6 +100,12 @@ func (a *App) exitBusyReason() string {
 	return ""
 }
 
+// ExitBusyReason is the exit ladder's public read for faces that own
+// their own quit (the terminal face): the reason an exit right now would
+// lose work, or "" for a clean exit. ExitApp and ShouldClose ask the same
+// question, so every face names the same reason for the same state.
+func (a *App) ExitBusyReason() string { return a.exitBusyReason() }
+
 // ExitApp quits the application (menu bar "Exit"). Guarded: while work is
 // in progress the first call only asks — the exit:confirm event carries
 // the reason and the frontend shows the confirmation dialog; ConfirmExit

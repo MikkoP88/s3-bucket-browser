@@ -3,15 +3,20 @@ package tui
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // App is the event loop: it owns the screen and the terminal, reads
 // input on a goroutine, coalesces redraws, routes events through the
 // modal stack → popup menu → root chain, and restores the terminal no
-// matter how it exits.
+// matter how it exits. It is also the face's only road to the service
+// layer: engine calls ride Go (off the loop, verdict back on it), engine
+// events cross the mailbox, and a program that needs the terminal (the
+// editor) rides Handoff.
 type App struct {
 	screen  *Screen
 	term    *Terminal
@@ -46,7 +51,38 @@ type App struct {
 	//lint:ignore U1000 unix only — suspend() re-notifies it after the stop; the native Windows staticcheck cannot see signals_unix.go
 	sigTstp  chan os.Signal
 	watching bool
+
+	// The engine mailbox: service-layer events (api.SetEventSink) arrive
+	// on engine goroutines and are drained on the loop — one nudge per
+	// burst (MsgEngine), the tick as the safety net for a dropped nudge.
+	engMu     sync.Mutex
+	engBuf    []EngineEvent
+	engPosted atomic.Bool
+	onEngine  func(EngineEvent)
+	onSettled func()
+
+	// The handoff state: another program holds the terminal.
+	handoffActive bool
+
+	// The reader park: the input goroutine must not touch stdin while
+	// the terminal belongs to another program.
+	readerMu   sync.Mutex
+	readerPark *parkReq
 }
+
+// ErrLoopClosed is Handoff's answer once the loop has quit.
+var ErrLoopClosed = errors.New("event loop closed")
+
+// parkReq is one park of the input goroutine: ack closes when the reader
+// has stopped reading, resume closes when it may read again.
+type parkReq struct {
+	ack, resume chan struct{}
+}
+
+// parkTimeout bounds the wait for the reader's ack: a stdin that cannot
+// be woken (a pipe on Windows — only a console read is cancelable) parks
+// cooperatively, and the handoff proceeds after the wait.
+const parkTimeout = 2 * time.Second
 
 // stopSignals ends the OS signal subscriptions (after the loop exits).
 func (a *App) stopSignals() {
@@ -132,6 +168,16 @@ func (a *App) TryPost(ev Event) bool {
 // Quit stops the loop (idempotent).
 func (a *App) Quit() { a.quitOne.Do(func() { close(a.quit) }) }
 
+// Quitting reports whether Quit was called.
+func (a *App) Quitting() bool {
+	select {
+	case <-a.quit:
+		return true
+	default:
+		return false
+	}
+}
+
 // PushModal stacks a dialog (centered; laid out on the next draw).
 func (a *App) PushModal(d *Dialog) { a.modals = append(a.modals, d) }
 
@@ -154,6 +200,180 @@ func (a *App) TopModal() *Dialog {
 func (a *App) OpenMenu(m *Menu) { a.menu = m }
 func (a *App) CloseMenu()       { a.menu = nil }
 
+// ── the service-layer bridge ──────────────────────────────────────────────
+
+// EngineEvent is one service-layer event as it crossed into the face:
+// the event name and its payload in emission order.
+type EngineEvent struct {
+	Name string
+	Data []any
+}
+
+// OnEngineEvent registers the per-event dispatcher; OnSettled registers
+// the once-per-drain hook — the snapshot law's seat: after every
+// non-empty drain the face refetches one fresh snapshot (transfers,
+// tasks), so a nudge dropped by a full queue never loses a transition.
+func (a *App) OnEngineEvent(fn func(EngineEvent)) { a.onEngine = fn }
+func (a *App) OnSettled(fn func())                { a.onSettled = fn }
+
+// PushEngine appends an engine event from any goroutine and nudges the
+// loop — lossy: the nudge may be dropped when the queue is full, the
+// event never is (the mailbox holds it until the next drain).
+func (a *App) PushEngine(ev EngineEvent) {
+	a.engMu.Lock()
+	a.engBuf = append(a.engBuf, ev)
+	a.engMu.Unlock()
+	if !a.engPosted.Swap(true) {
+		a.TryPost(AppMsg{Kind: MsgEngine})
+	}
+}
+
+// drainEngine hands every buffered event to the face on the loop
+// goroutine and settles once when anything was handed over.
+func (a *App) drainEngine() {
+	a.engMu.Lock()
+	buf := a.engBuf
+	a.engBuf = nil
+	a.engPosted.Store(false)
+	a.engMu.Unlock()
+	if len(buf) == 0 {
+		return
+	}
+	for _, ev := range buf {
+		if a.onEngine != nil {
+			a.onEngine(ev)
+		}
+	}
+	if a.onSettled != nil {
+		a.onSettled()
+	}
+	a.dirty = true
+}
+
+// goResult is MsgGoDone's payload: work's verdict for then.
+type goResult struct {
+	then func(error)
+	err  error
+}
+
+// App.Go runs work on its own goroutine — every service-layer call that
+// can touch the wire rides this road, never the loop goroutine — and
+// hands the verdict to then ON the loop (MsgGoDone rides Post, never the
+// lossy road). A panic in work is recovered into the verdict ("internal
+// error: …"): a bug answers honestly instead of taking the face down.
+func (a *App) Go(work func() error, then func(error)) {
+	go func() {
+		err := runGuarded(work)
+		a.Post(AppMsg{Kind: MsgGoDone, Data: goResult{then: then, err: err}})
+	}()
+}
+
+// runGuarded runs fn, turning a panic into an honest error verdict.
+// goValue is Go for a call that answers a value: work's result crosses
+// to then through the closure (the queue's send/receive is the
+// happens-before edge), so then runs on the loop with the verdict.
+func goValue[T any](a *App, work func() (T, error), then func(T, error)) {
+	var v T
+	a.Go(func() error {
+		var err error
+		v, err = work()
+		return err
+	}, func(err error) { then(v, err) })
+}
+
+func runGuarded(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("internal error: %v", r)
+		}
+	}()
+	return fn()
+}
+
+// handoffReq is MsgHandoff's payload.
+type handoffReq struct {
+	fn    func() error
+	reply chan error
+}
+
+// Handoff runs fn ON the loop goroutine with the terminal handed over:
+// the alternate screen is left, cooked mode restored, the input reader
+// parked (no key typed into fn leaks into the face), and once fn
+// returns the face re-enters and repaints. The editor launcher rides
+// this road ($EDITOR with inherited stdio). Callable from any
+// goroutine; it blocks until fn returned, and answers ErrLoopClosed
+// once the loop has quit.
+func (a *App) Handoff(fn func() error) error {
+	if a.Quitting() {
+		return ErrLoopClosed
+	}
+	req := &handoffReq{fn: fn, reply: make(chan error, 1)}
+	a.Post(AppMsg{Kind: MsgHandoff, Data: req})
+	return <-req.reply
+}
+
+// runHandoff is the loop's side of a handoff: leave the screen, park
+// the reader, hand stdin over blocking (what an editor expects), run
+// fn right here, then reclaim everything in reverse and repaint.
+func (a *App) runHandoff(req *handoffReq) {
+	a.handoffActive = true
+	a.screen.End()
+	a.term.Close()
+	a.parkReader()
+	a.term.yieldStdin()
+	err := runGuarded(req.fn)
+	a.term.reclaimStdin()
+	a.unparkReader()
+	a.term.enterRaw()
+	a.screen.Begin()
+	a.screen.Invalidate()
+	a.handoffActive = false
+	req.reply <- err
+	a.dirty = true
+}
+
+// replyOrphanHandoffs answers every handoff still queued when the loop
+// exits, so no goroutine waits forever on a face that is gone.
+func (a *App) replyOrphanHandoffs() {
+	for {
+		select {
+		case ev := <-a.events:
+			if m, ok := ev.(AppMsg); ok && m.Kind == MsgHandoff {
+				m.Data.(*handoffReq).reply <- ErrLoopClosed
+			}
+		default:
+			return
+		}
+	}
+}
+
+// parkReader stops the input goroutine from touching stdin until
+// unparkReader: the pause flag flips first, the pending read is woken
+// (per-OS: a canceled console read, an expired deadline), and the reader
+// acknowledges its park by closing ack.
+func (a *App) parkReader() {
+	a.readerMu.Lock()
+	p := &parkReq{ack: make(chan struct{}), resume: make(chan struct{})}
+	a.readerPark = p
+	a.readerMu.Unlock()
+	a.term.wakeReader()
+	select {
+	case <-p.ack:
+	case <-time.After(parkTimeout):
+	}
+}
+
+// unparkReader lets the input goroutine read again.
+func (a *App) unparkReader() {
+	a.readerMu.Lock()
+	p := a.readerPark
+	a.readerPark = nil
+	a.readerMu.Unlock()
+	if p != nil {
+		close(p.resume)
+	}
+}
+
 // Run enters the alternate screen and pumps events until Quit. Input
 // EOF (the pipe writer closed) also quits — a drained pipe means the
 // driving side is done. A termination signal (SIGHUP from a dropped SSH
@@ -167,6 +387,7 @@ func (a *App) Run() error {
 		a.screen.End()
 		a.term.Close()
 		a.stopSignals()
+		a.replyOrphanHandoffs()
 		if a.frames != nil {
 			a.frames.Close()
 		}
@@ -216,6 +437,9 @@ func (a *App) Run() error {
 				a.screen.Resize(w, h)
 				a.resizeRoot()
 			}
+			// The mailbox's safety net: a nudge dropped by a full
+			// queue is caught here, within one tick.
+			a.drainEngine()
 			if a.onMsg != nil {
 				a.onMsg(AppMsg{Kind: MsgTick})
 			}
@@ -250,11 +474,30 @@ func ExitCode(err error) int {
 }
 
 // readInput pumps stdin bytes through the parser into the event queue.
+// A park (a terminal handoff) wakes the pending read: the reader sees
+// the wake (an error or an empty read) with the pause flag set,
+// acknowledges, and waits for the resume — the bytes the other program
+// typed never reach the face.
 func (a *App) readInput() {
 	p := &InputParser{}
 	buf := make([]byte, 4096)
 	for {
 		n, err := a.term.in.Read(buf)
+		if a.term.woken() && (err != nil || n == 0) {
+			// A park wake (canceled console read / expired deadline):
+			// ack the pending park and wait it out — and a wake that
+			// lands after the park already ended is just swallowed.
+			// Neither is ever a quit.
+			a.readerMu.Lock()
+			park := a.readerPark
+			a.readerMu.Unlock()
+			if park != nil {
+				close(park.ack)
+				<-park.resume
+			}
+			a.term.afterResume()
+			continue
+		}
 		if n > 0 {
 			for _, ev := range p.Feed(buf[:n]) {
 				if _, isPasteStart := ev.(pasteStart); isPasteStart {
@@ -272,8 +515,8 @@ func (a *App) readInput() {
 }
 
 // handle routes one event through the chrome chain. The toolkit's own
-// messages (signal / suspend / resume) are consumed here and never
-// reach the face's onMsg.
+// messages (signal / suspend / resume / the service-layer bridge) are
+// consumed here and never reach the face's onMsg.
 func (a *App) handle(ev Event) {
 	switch e := ev.(type) {
 	case KeyEvent:
@@ -311,6 +554,21 @@ func (a *App) handle(ev Event) {
 		case MsgResume:
 			a.resume()
 			a.dirty = true
+		case MsgGoDone:
+			if r, ok := e.Data.(goResult); ok && r.then != nil {
+				r.then(r.err)
+			}
+			a.dirty = true
+		case MsgEngine:
+			a.drainEngine()
+		case MsgHandoff:
+			if req, ok := e.Data.(*handoffReq); ok {
+				a.runHandoff(req)
+			}
+		case MsgClip:
+			if text, ok := e.Data.(string); ok {
+				a.screen.ClipboardOSC52(text)
+			}
 		default:
 			if a.onMsg != nil {
 				a.onMsg(e)

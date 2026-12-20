@@ -266,8 +266,8 @@ func TestEditRemoteRefocusAndTypedParity(t *testing.T) {
 	// is settled by the typed StopEditFile — the same registry key
 	openInEditor = func(*App, string, bool) error { return errors.New("no editor in tests") }
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "s3 v1")
-	url := f.serve(t)
+	f.Seed("docs", "notes.md", "s3 v1")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("editparity", url)); err != nil {
 		t.Fatal(err)
 	}

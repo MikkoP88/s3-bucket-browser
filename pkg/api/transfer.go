@@ -1191,6 +1191,11 @@ func uniqueLocalPath(ctx context.Context, p string) (string, error) {
 // optionally overrides the policy per destination LOCAL path (the conflict
 // dialog's decisionKeys).
 func (a *App) Download(bucket string, items []DownloadItem, destDir, policy string, maxBPS int64, decisions map[string]string) (string, error) {
+	for _, it := range items {
+		if err := localOverrideCheck(it.Local); err != nil {
+			return "", err
+		}
+	}
 	c, err := a.client("")
 	if err != nil {
 		return "", err
@@ -1238,6 +1243,23 @@ func (a *App) Download(bucket string, items []DownloadItem, destDir, policy stri
 	logDecisions(a, "download", decisions)
 	go a.runDownload(j, c, bucket, items, destDir, policy, decisions, maxBPS)
 	return id, nil
+}
+
+// localOverrideCheck guards the DownloadItem.Local contract: a relative,
+// slash-separated name under destDir. An anchored override — a drive
+// root, a leading slash or backslash — is a caller's mistake the
+// containment law would otherwise absorb silently: SafeLocalJoin nests
+// it under destDir segment by segment, the job settles "done", and the
+// file sits nowhere the caller looks (the re-seated TUI shipped its
+// destination path here and found its bytes under dest/C_/…).
+func localOverrideCheck(local string) error {
+	if local == "" {
+		return nil
+	}
+	if strings.HasPrefix(local, "/") || strings.HasPrefix(local, "\\") || filepath.IsAbs(local) || len(local) >= 2 && local[1] == ':' {
+		return fmt.Errorf("local name must be relative to the destination folder: %s", local)
+	}
+	return nil
 }
 
 // downloadTitle names a download after its first item (honoring a local

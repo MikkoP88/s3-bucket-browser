@@ -1238,12 +1238,14 @@ see [section 10](#10-the-interactive-terminal-s3b-tui).
 
 ## 10. The interactive terminal (`s3b tui`)
 
-The CLI binary carries a full-screen interactive browser that runs
-in the terminal itself — the same source store and the same
-engine as the GUI, with no WebView2 or any other desktop
-dependency, and nothing added to the CLI's dependency list. It
-works over SSH, in every modern terminal, on every OS the CLI
-builds for; mouse and keyboard both drive it.
+The terminal face is a full-screen interactive browser that runs
+in the terminal itself over the same service the GUI binds — one
+implementation of every law behind two faces — with no WebView2
+or any other desktop dependency, and nothing added to the binary's
+dependency list. It works over SSH, in every modern terminal, on
+every OS the binary builds for; mouse and keyboard both drive it.
+The face's own guide — how it is built, how it talks to the
+service, how it is tested — is [docs/tui.md](tui.md).
 
 ```bash
 s3b tui        # start it from any build
@@ -1257,7 +1259,8 @@ the rail) dials a source; Tab walks between rail and listing; the
 crumb line names the seat. The listing is folders-first with
 humanized sizes; `/` starts a live filter; `:` opens the command
 bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
-`mkdir NAME`, `rm`, `sources`, `xfers`, `help`, `q`).
+`mkdir NAME`, `rm`, `sources`, `xfers`, `clear-xfers`,
+`import-legacy`, `help`, `q`).
 
 | Key | Does |
 | --- | --- |
@@ -1273,6 +1276,11 @@ bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
 | Ctrl+L | full repaint (a torn frame, a stray line from a background job) |
 | Ctrl+Z | suspend to the shell (unix; `fg` returns and repaints) |
 | Ctrl+C ×2 · Ctrl+Q · `:q` | quit |
+
+Marked items are what the write verbs act on; with nothing marked,
+the selected row acts. A refresh keeps the marked batch, a view change
+drops it. `d` asks for a destination folder that must already exist —
+each file lands in it under its own name.
 
 The mouse drives everything the keyboard does: click to select,
 double-click to open, Ctrl+Click to mark, wheel to scroll, and a

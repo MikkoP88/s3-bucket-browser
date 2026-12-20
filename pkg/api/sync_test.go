@@ -41,11 +41,11 @@ func TestSyncPreviewPlansBothDirections(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "same.txt", "0123456789")      // 10 — size-equal: skipped
-	f.seed("docs", "grew.txt", "012345678901234") // 15 — local grew to 20: upload
-	f.seed("docs", "stale.txt", "0123456")        // 7 — absent locally
-	f.seed("docs", "gone.txt", "012345678901")    // 12 — absent locally
-	if err := a.SaveSource(fakeS3Source("syncsrc", f.serve(t))); err != nil {
+	f.Seed("docs", "same.txt", "0123456789")      // 10 — size-equal: skipped
+	f.Seed("docs", "grew.txt", "012345678901234") // 15 — local grew to 20: upload
+	f.Seed("docs", "stale.txt", "0123456")        // 7 — absent locally
+	f.Seed("docs", "gone.txt", "012345678901")    // 12 — absent locally
+	if err := a.SaveSource(fakeS3Source("syncsrc", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	base := time.Now().Add(-time.Hour)
@@ -109,9 +109,9 @@ func TestSyncPreviewUnderPrefix(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("photos")
-	f.seed("photos", "raw/keep.txt", "12345") // 5 — size-equal
-	f.seed("photos", "raw/old.txt", "123")    // 3 — absent locally
-	if err := a.SaveSource(fakeS3Source("syncpre", f.serve(t))); err != nil {
+	f.Seed("photos", "raw/keep.txt", "12345") // 5 — size-equal
+	f.Seed("photos", "raw/old.txt", "123")    // 3 — absent locally
+	if err := a.SaveSource(fakeS3Source("syncpre", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	base := time.Now().Add(-time.Hour)
@@ -142,9 +142,9 @@ func TestSyncPreviewAnyPairPlans(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "shared.txt", "0123456789") // 10
-	f.seed("docs", "srv-grew.txt", "01234")    // 5 — engine side grew to 8
-	if err := a.SaveSource(fakeS3Source("syncmix", f.serve(t))); err != nil {
+	f.Seed("docs", "shared.txt", "0123456789") // 10
+	f.Seed("docs", "srv-grew.txt", "01234")    // 5 — engine side grew to 8
+	if err := a.SaveSource(fakeS3Source("syncmix", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	engSrc, engRoot := emptyLocalSource(t, "eng")
@@ -211,8 +211,8 @@ func TestSyncPreviewRefusesSameSide(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "x.txt", "x")
-	if err := a.SaveSource(fakeS3Source("syncref", f.serve(t))); err != nil {
+	f.Seed("docs", "x.txt", "x")
+	if err := a.SaveSource(fakeS3Source("syncref", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	labSrc, labRoot := emptyLocalSource(t, "lab")

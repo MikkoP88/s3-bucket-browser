@@ -24,8 +24,8 @@ func TestEditDiffS3Leg(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "hello edit")
-	url := f.serve(t)
+	f.Seed("docs", "notes.md", "hello edit")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("editdiff", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestEditDiffS3Leg(t *testing.T) {
 	if err := os.WriteFile(info.Local, []byte("hello edited"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.seed("docs", "notes.md", "hello server")
+	f.Seed("docs", "notes.md", "hello server")
 
 	d, err := a.EditDiff(EditTarget{Bucket: "docs", Key: "notes.md"})
 	if err != nil {

@@ -99,8 +99,8 @@ func TestXferS3SourceVerifiedAndChecksummed(t *testing.T) {
 	a.Startup(context.Background())
 
 	f := newFakeS3("vault")
-	f.seed("vault", "hello.txt", "hello")
-	if err := a.SaveSource(fakeS3Source("marks", f.serve(t))); err != nil {
+	f.Seed("vault", "hello.txt", "hello")
+	if err := a.SaveSource(fakeS3Source("marks", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	destSrc, destRoot := emptyLocalSource(t, "dest")
@@ -117,7 +117,7 @@ func TestXferS3SourceVerifiedAndChecksummed(t *testing.T) {
 	if got := read(t, filepath.Join(destRoot, "hello.txt")); got != "hello" {
 		t.Fatalf("landed content = %q, want the whole object", got)
 	}
-	if !f.checksumModeSeen() {
+	if !f.ChecksumModeSeen() {
 		t.Fatal("the object GET never asked for checksum mode")
 	}
 }

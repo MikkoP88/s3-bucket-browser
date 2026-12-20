@@ -46,10 +46,16 @@ var crossTargets = [][2]string{
 //	                         these verbs (they need a desktop).
 //	pkg/api/openurl_other.go OpenURL on unix (open / xdg-open) — GUI-only.
 //	pkg/api/instance.go     spawnInstance: the --new-instance second window.
+//	internal/tui/editor.go  the edit verb's editor: $VISUAL, else $EDITOR,
+//	                         else vi, run on the terminal handoff — only on
+//	                         an explicit edit; a missing editor is an
+//	                         honest error ("editor %q not found (set
+//	                         $EDITOR)"), never a prerequisite.
 var execAllowList = []string{
 	"pkg/api/local.go",
 	"pkg/api/openurl_other.go",
 	"pkg/api/instance.go",
+	"internal/tui/editor.go",
 }
 
 // execDepsAllowList names the third-party packages in the closure that
@@ -300,16 +306,17 @@ func spawnCallsIn(t *testing.T, fset *token.FileSet, path string) []string {
 // TestTUIImportsOnlyAPIAndInternal pins the face's own import graph:
 // internal/tui reaches the engine through pkg/api and internal/* only
 // — never pkg/core directly (that path bypasses every safety law the
-// GUI gets from the service layer). Today's direct core imports are
-// listed as the known debt the re-seat round removes.
+// GUI gets from the service layer). The two core packages that remain
+// are type carriers whose structs cross the service boundary
+// (listing.Entry, profile.Source/profile.Profile): the face names the
+// types, the service runs the engine. profile.Load — the one engine
+// entry point a carrier exposes that the face still needs — has a
+// single seat, legacy.go's read-only import of the CLI-era store.
 func TestTUIImportsOnlyAPIAndInternal(t *testing.T) {
 	out := goList(t, nil, "-f", `{{join .Imports "\n"}}`, "./internal/tui")
-	knownDebt := map[string]bool{
-		modulePath + "/pkg/core/listing":  true,
-		modulePath + "/pkg/core/profile":  true,
-		modulePath + "/pkg/core/remotefs": true,
-		modulePath + "/pkg/core/s3client": true,
-		modulePath + "/pkg/core/transfer": true,
+	typeCarriers := map[string]bool{
+		modulePath + "/pkg/core/listing": true,
+		modulePath + "/pkg/core/profile": true,
 	}
 	var bad []string
 	for imp := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
@@ -319,13 +326,43 @@ func TestTUIImportsOnlyAPIAndInternal(t *testing.T) {
 		rest := strings.TrimPrefix(imp, modulePath+"/")
 		switch {
 		case rest == "pkg/api", strings.HasPrefix(rest, "internal/"):
-		case knownDebt[imp]:
-			t.Logf("known debt (removed by the re-seat): %s", imp)
+		case typeCarriers[imp]:
 		default:
 			bad = append(bad, imp)
 		}
 	}
 	for _, b := range bad {
-		t.Errorf("internal/tui imports %s — only pkg/api and internal/* are allowed", b)
+		t.Errorf("internal/tui imports %s — only pkg/api, internal/* and the listing/profile type carriers are allowed", b)
+	}
+
+	// profile.Load's one seat: legacy.go. Every other engine call into
+	// the carriers is a law the loop pin (looplaw_test.go) also sees.
+	dir, err := filepath.Abs(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Load" {
+				return true
+			}
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "profile" && filepath.Base(path) != "legacy.go" {
+				t.Errorf("%s: profile.Load outside legacy.go — the CLI-era store has one read-only seat", fset.Position(sel.Pos()))
+			}
+			return true
+		})
 	}
 }

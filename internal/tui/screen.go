@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bufio"
+	"encoding/base64"
 	"io"
 	"strings"
 	"unicode/utf8"
@@ -199,6 +200,19 @@ func (s *Screen) End() {
 	}
 	s.out.WriteString("\x1b[?25h")
 	s.out.WriteString("\x1b[?1049l")
+	s.out.Flush()
+}
+
+// ClipboardOSC52 publishes text to the terminal's clipboard (OSC 52,
+// the one clipboard road a pure-Go program has over SSH, tmux and every
+// modern terminal — unsupported terminals ignore the sequence, and the
+// text is also kept in the face's buffer for a dialog). Must run on the
+// loop goroutine: it writes straight to the output, outside the diff.
+func (s *Screen) ClipboardOSC52(text string) {
+	if text == "" || len(text) > 100*1024 {
+		return // terminals cap the payload; an oversized copy would be dropped whole anyway
+	}
+	s.out.WriteString("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x07")
 	s.out.Flush()
 }
 

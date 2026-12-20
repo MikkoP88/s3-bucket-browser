@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/term"
 )
 
 // makeRaw switches the console into VT-input mode: unprocessed (Ctrl+C
@@ -30,3 +31,29 @@ func makeRaw(in *os.File) (func(), error) {
 	}
 	return func() { _ = windows.SetConsoleMode(h, old) }, nil
 }
+
+// The handoff's stdin choreography (Windows). A console read is a
+// synchronous ReadConsoleW, and CancelIoEx on the console input handle
+// cancels it (the read answers 0 bytes, no error — proven under ConPTY
+// and conhost). A pipe cannot be woken that way: the reader parks
+// cooperatively, the pending read stays pending, and the handoff
+// proceeds after parkTimeout. The console mode itself is the terminal's
+// cooked/blocking state already — there is no flag to yield.
+
+// prepareStdin: nothing to prepare — os.Stdin reads the console as is.
+func (t *Terminal) prepareStdin() {}
+
+// wakeReader cancels the reader's pending console read.
+func (t *Terminal) wakeReader() {
+	t.woke.Store(true)
+	if term.IsTerminal(int(t.in.Fd())) {
+		_ = windows.CancelIoEx(windows.Handle(t.in.Fd()), nil)
+	}
+}
+
+// afterResume: no deadline to clear on Windows.
+func (t *Terminal) afterResume() {}
+
+// yieldStdin / reclaimStdin: the console mode is the handoff's contract.
+func (t *Terminal) yieldStdin()   {}
+func (t *Terminal) reclaimStdin() {}

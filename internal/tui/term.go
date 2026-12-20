@@ -4,6 +4,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/term"
 )
@@ -17,14 +18,23 @@ type Terminal struct {
 	restore func()
 	raw     bool
 	w, h    int
+	// woke marks the reader's pending read as woken by wakeReader (a
+	// park): the reader treats the wake's empty or failed read as the
+	// park signal, never as EOF.
+	woke atomic.Bool
 }
 
 func openTerminal() *Terminal {
 	t := &Terminal{in: os.Stdin}
+	t.prepareStdin()
 	t.w, t.h = t.probeSize()
 	t.enterRaw()
 	return t
 }
+
+// woken reports and clears the wake flag the reader's last read was
+// sent under.
+func (t *Terminal) woken() bool { return t.woke.Swap(false) }
 
 // enterRaw puts a tty stdin into raw mode (idempotent; a pipe stays a
 // pipe). Called again after a suspend so the resumed session keeps the

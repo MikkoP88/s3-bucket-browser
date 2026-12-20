@@ -31,8 +31,8 @@ func bootEditApp(t *testing.T, content string) (*App, *fakeS3, string) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", content)
-	if err := a.SaveSource(fakeS3Source("editconf", f.serve(t))); err != nil {
+	f.Seed("docs", "notes.md", content)
+	if err := a.SaveSource(fakeS3Source("editconf", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 	info, err := a.EditObject("docs", "notes.md", false)
@@ -60,9 +60,9 @@ func waitForSession(t *testing.T, a *App, what string, cond func(EditInfo) bool)
 
 func remoteContent(t *testing.T, f *fakeS3, key string) string {
 	t.Helper()
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.objects["docs"][key]
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	return f.Objects["docs"][key]
 }
 
 // The headline verdict: a remote change under a pending edit refuses the
@@ -75,7 +75,7 @@ func TestEditorPushGuardsAgainstRemoteChange(t *testing.T) {
 	a, f, local := bootEditApp(t, "v1 pulled")
 
 	// the teammate overwrites while the edit is open (a new identity)
-	f.seed("docs", "notes.md", "teammate overwrite")
+	f.Seed("docs", "notes.md", "teammate overwrite")
 
 	// the user saves a local edit; the watcher's push must refuse it
 	if err := os.WriteFile(local, []byte("my edit"), 0o600); err != nil {
@@ -111,7 +111,7 @@ func TestEditorPushGuardsAgainstRemoteChange(t *testing.T) {
 // next edit pushing guarded against the NEW identity and landing clean.
 func TestEditorPushAnywayLandsOverConflict(t *testing.T) {
 	a, f, local := bootEditApp(t, "v1 pulled")
-	f.seed("docs", "notes.md", "teammate overwrite")
+	f.Seed("docs", "notes.md", "teammate overwrite")
 	if err := os.WriteFile(local, []byte("my edit"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestEditorPushAnywayLandsOverConflict(t *testing.T) {
 // condition the auto-push refuses. The session survives the refusal.
 func TestEditorStopUploadRefusesStaleClobber(t *testing.T) {
 	a, f, local := bootEditApp(t, "v1 pulled")
-	f.seed("docs", "notes.md", "teammate overwrite")
+	f.Seed("docs", "notes.md", "teammate overwrite")
 	if err := os.WriteFile(local, []byte("my edit"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -233,18 +233,18 @@ func TestUploadFileIfMatchLegs(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	f.mu.Lock()
-	baseEtag := f.etags["docs"]["notes.md"]
-	f.mu.Unlock()
+	f.Mu.Lock()
+	baseEtag := f.Etags["docs"]["notes.md"]
+	f.Mu.Unlock()
 
 	// match lands and returns the identity it wrote
 	etag, err := transfer.UploadFileIfMatch(ctx, c.S3, local, "docs", "notes.md", baseEtag)
 	if err != nil {
 		t.Fatalf("matching If-Match: %v", err)
 	}
-	f.mu.Lock()
-	cur := f.etags["docs"]["notes.md"]
-	f.mu.Unlock()
+	f.Mu.Lock()
+	cur := f.Etags["docs"]["notes.md"]
+	f.Mu.Unlock()
 	if etag != cur {
 		t.Fatalf("returned etag %q, want the stored %q", etag, cur)
 	}

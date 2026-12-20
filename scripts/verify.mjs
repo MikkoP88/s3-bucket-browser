@@ -2749,7 +2749,12 @@ async function cliMeta() {
 // ============================================================
 // TUI battery — the interactive terminal face, driven black-box
 // over pipes: stdin carries the same bytes a terminal would, the
-// frame oracle answers every flush
+// frame oracle answers every flush. The face boots from an EMPTY
+// session (the desktop face's model — nothing seats silently), so
+// every row that expects the store's world starts with seatLegacy:
+// the greeting frame is read, then :import-legacy seats the
+// profiles.json sources the rows' cli() seeds wrote (the CLI-era
+// store, on demand) and dials the sorted-first source.
 // ============================================================
 let tuiSeq = 0;
 const tuiHas = (f, sub) => (f.lines || []).some((l) => l.includes(sub));
@@ -2834,9 +2839,33 @@ async function tuiBattery() {
             (err) => { clearTimeout(timer); kill(); reject(err); });
   });
 
-  await verify({ id: 'TUI-01', area: 'tui', action: 'Boot face: source dial, listing law, frame geometry, the :q exit contract', ds: 'local FS', scenario: 'the terminal face boots over pipes at a fixed geometry: the header carries the source crumb and the build version, the Sources rail seats the lab source, the Objects grid lists the seeded world with folders first and humanized sizes (4.0 KiB), the frame oracle reports exactly 100x24, and :q through the command bar exits 0', face: 'TUI' }, async () => {
+  // seatLegacy: the face boots from an empty session (the desktop face's
+  // model — nothing seats silently), so a row that expects the store's
+  // world reads the greeting, seats the profiles.json sources its cli()
+  // seeds wrote with :import-legacy (the CLI-era store, on demand, its
+  // verdict naming the session law) and lets the dial land on the
+  // sorted-first source — the row's own first wait takes it from there.
+  // TUI-01 pins the whole grammar; the other rows ride it.
+  const seatLegacy = async (send, waitNext) => {
+    await waitNext((fr) => tuiHas(fr, 'No sources yet'), 'the empty-rail greeting', 15000);
+    send(':import-legacy\r');
+  };
+
+  await verify({ id: 'TUI-01', area: 'tui', action: 'Boot face: the empty-rail greeting, :import-legacy seats the store, listing law, frame geometry, the :q exit contract', ds: 'local FS', scenario: 'the terminal face boots over pipes at a fixed geometry from an EMPTY source rail — the desktop face\'s session model, nothing seats silently — with the greeting naming the cure (:import-legacy reads the CLI-era profiles.json) and the build version in the header; the command seats the store\'s sources for the session with its own verdict toast ("session only until saved to a profile file") and dials the sorted-first source: the header carries the source crumb, the Sources rail seats the lab source, the Objects grid lists the seeded world with folders first and humanized sizes (4.0 KiB), the frame oracle reports exactly 100x24, and :q through the command bar exits 0', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
-      const f = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'docs'), 'the boot listing');
+      // the empty-rail law: no source seats silently — the greeting
+      // names the cure and the store it reads
+      const empty = await waitNext((fr) => tuiHas(fr, 'No sources yet'), 'the empty-rail greeting');
+      need(empty.w === 100 && empty.h === 24, 'frame geometry ' + empty.w + 'x' + empty.h + ' != 100x24');
+      need(tuiHas(empty, ':import-legacy') && tuiHas(empty, 'profiles.json'), 'the greeting must name the cure: ' + (empty.lines || []).join(' / ').slice(0, 200));
+      need((empty.lines[0] || '').includes(VERSION), 'header must carry the build version: ' + empty.lines[0]);
+      need(tuiHas(empty, 'Sources') && tuiHas(empty, 'Objects'), 'both panels must reach the empty frame');
+      need(!tuiHas(empty, 'beta.bin'), 'nothing may list before a source seats');
+      send(':import-legacy\r');
+      // a local listing lands inside the verdict's own flush — one frame
+      // carries the toast and the world (the toast outlives the listing)
+      const f = await waitNext((fr) => /imported \d+ source\(s\)/.test((fr.lines || []).join('\n')) && tuiHas(fr, 'beta.bin') && tuiHas(fr, 'docs'), 'the import verdict and the listing it dials');
+      need(tuiHas(f, 'session only until saved to a profile file'), 'the verdict must name the session law: ' + (f.lines || []).join(' / ').slice(-200));
       need(f.w === 100 && f.h === 24, 'frame geometry ' + f.w + 'x' + f.h + ' != 100x24');
       need((f.lines[0] || '').includes('lab'), 'header must carry the source crumb: ' + f.lines[0]);
       need((f.lines[0] || '').includes(VERSION), 'header must carry the build version: ' + f.lines[0]);
@@ -2855,6 +2884,7 @@ async function tuiBattery() {
 
   await verify({ id: 'TUI-02', area: 'tui', action: 'Navigation: Enter descends, Backspace climbs, the source root refuses honestly', ds: 'local FS', scenario: 'Enter on the selected folder swaps the listing to its contents with the crumb following the descent, Backspace returns to the root listing, and a second Backspace toasts "at the source root" instead of leaving the source — the GUI\'s honest refusal, in the terminal', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, end, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'docs'), 'the boot listing');
       send('\r'); // Enter on docs (row 0 is seated at boot)
       await waitNext((fr) => tuiHas(fr, 'notes.txt') && !tuiHas(fr, 'beta.bin'), 'the docs listing');
@@ -2875,6 +2905,7 @@ async function tuiBattery() {
       return idx.every((v) => v >= 0) && idx.every((v, i) => i === 0 || v > idx[i - 1]);
     };
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'alpha.txt'), 'the boot listing');
       send('/alp');
       await waitNext((fr) => tuiHas(fr, 'alpha.txt') && !tuiHas(fr, 'beta.bin'), 'the narrowed listing');
@@ -2900,8 +2931,9 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-04', area: 'tui', action: 'Destructive verbs: :mkdir, F2 rename, Del confirm with an honest Cancel', ds: 'local FS', scenario: ':mkdir creates a real folder on disk and seats it in the listing with a success toast; F2 renames the selected file through the prompt dialog (old name gone, new name seated, bytes preserved on disk); Del opens a confirm naming its victim where Enter rides the focused Cancel honestly (the file survives) and Tab+Enter rides Delete (the file leaves disk and listing, success toast)', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-04', area: 'tui', action: 'Destructive verbs: :mkdir, F2 rename, Del confirm with an honest Cancel', ds: 'local FS', scenario: ':mkdir creates a real folder on disk and seats it in the listing with a success toast; F2 renames the selected file through the prompt dialog (old name gone, new name seated, bytes preserved on disk); Del opens a confirm naming its victim — unarmed until the service\'s count lands (a press before it is a no-op) — where Enter rides the focused Cancel honestly (the file survives) and, once the counted preview shows, Tab+Enter rides Delete (the file leaves disk and listing, success toast)', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'alpha.txt'), 'the boot listing');
       send(':mkdir zed\r');
       const mk = await waitNext((fr) => tuiHas(fr, 'zed'), 'the new folder seated');
@@ -2924,6 +2956,10 @@ async function tuiBattery() {
       await waitNext((fr) => !tuiHas(fr, 'Delete 1 item(s)?'), 'the dialog closed');
       need(fs.existsSync(path.join(world, 'renamed.txt')), 'Cancel must leave the file on disk');
       send('\x1b[3~');
+      // count-then-act: Delete stays unarmed until the service's count
+      // lands (an unarmed press is a no-op — TestDeleteCountThenAct), so
+      // the rig rides the button only once the counted preview shows
+      await waitNext((fr) => (fr.lines || []).some((l) => /1 file\(s\), 0 folder\(s\)/.test(l)), 'the armed delete dialog');
       send('\t'); // focus -> Delete
       send('\r');
       const gone = await waitNext((fr) => !tuiHas(fr, 'renamed.txt'), 'the listing without the victim');
@@ -2943,6 +2979,7 @@ async function tuiBattery() {
     const dl = path.join(ART, 'tui-dl');
     await mkdir(dl, { recursive: true });
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
       send('u');
       await waitNext((fr) => tuiHas(fr, 'Upload'), 'the upload prompt');
@@ -2972,6 +3009,7 @@ async function tuiBattery() {
 
   await verify({ id: 'TUI-06', area: 'tui', action: 'Marks: Ctrl+click seats multi-selection, Del speaks the count', ds: 'local FS', scenario: 'two synthesized Ctrl+clicks (the SGR modifier bit over pipes) mark two rows, and Del answers "Delete 2 item(s)?" naming both victims — Cancel keeps both files on disk', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'gamma.md'), 'the boot listing');
       const b = tuiAt(boot, 'beta.bin');
       const g = tuiAt(boot, 'gamma.md');
@@ -2993,6 +3031,7 @@ async function tuiBattery() {
 
   await verify({ id: 'TUI-07', area: 'tui', action: 'Alt+Enter properties and F1 help: the modal family', ds: 'local FS', scenario: 'Alt+Enter opens the Properties modal for the selected file (name, size and modified rows) and Esc closes it; F1 opens the Keys modal carrying the key map, and a lone Esc chunk — the per-chunk parser law — closes both', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
       send('\x1b[B\x1b[B'); // walk to beta.bin (docs, zed above it)
       send('\x1b\r'); // Alt+Enter
@@ -3014,7 +3053,7 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-08', area: 'tui', action: 'S3 face over MinIO: the account-wide dial lists buckets, verbs live behind it', ds: 'S3 (MinIO)', scenario: 'an account-wide legacy S3 source (raw store load — the TUI never splits) boots into the bucket list as folder rows; a rail double-click seats the S3 source (the rail dials on activation — the 450ms law), a mouse click plus Enter seats the seeded bucket and lists its objects; Alt+Enter shows Properties with an ETag row, and d downloads the object with its bytes round-tripping exactly — the same engine the GUI drives', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-08', area: 'tui', action: 'S3 face over MinIO: the account-wide dial lists buckets, verbs live behind it', ds: 'S3 (MinIO)', scenario: 'an account-wide legacy S3 source (the CLI-era store — the TUI never splits) seats through :import-legacy into the bucket list as folder rows; a rail double-click seats the S3 source (the rail dials on activation — the 450ms law), a mouse click plus Enter seats the seeded bucket and lists its objects; Alt+Enter shows Properties with an ETag row, and d downloads the object with its bytes round-tripping exactly — the same engine the GUI drives', face: 'TUI' }, async () => {
     // Seed: scoped source for the CLI verbs, then the scope stripped so
     // the TUI dials account-wide (the legacy shape raw Load hands over).
     r = await cli(['source', 'add', 'tuis3', '--type', 's3', '--endpoint', ENDPOINT, '--access-key', KEY, '--secret-key', SECRET, '--bucket', BUCKET], { cfg, nokeyring: true });
@@ -3049,6 +3088,7 @@ async function tuiBattery() {
       // ACTIVATION (OnActivate fires on the second press within 450ms,
       // the widget's own law), so the switch gesture is a double-click:
       // both presses in one chunk, decoded back to back
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
       const rail = tuiAt(boot, 'tuis3');
       need(rail, 'the tuis3 rail row must be on the boot frame');
@@ -3083,8 +3123,8 @@ async function tuiBattery() {
       const at = tuiAt(bk, BUCKET);
       send('\x1b[<0;' + (at.x + 1) + ';' + (at.y + 1) + 'M'); // select the bucket row
       send('\r'); // Enter seats the bucket
-      await waitNext((fr) => tuiHas(fr, 's3://' + BUCKET), 'the seated bucket crumb');
-      const tf = await waitNext((fr) => (fr.lines || []).some((l) => /▸ tui( |$)/.test(l)), 'the tui/ folder row');
+      // the crumb change and a fast listing share one frame — one predicate
+      const tf = await waitNext((fr) => tuiHas(fr, 's3://' + BUCKET) && (fr.lines || []).some((l) => /▸ tui( |$)/.test(l)), 'the seated bucket and its tui/ folder row');
       // the full battery's earlier rows seed their own folders into this
       // shared bucket (hostile-names sorts before tui/) — the seed is row 0
       // only in the solo slice. Select the prefix by its own coordinates
@@ -3118,8 +3158,9 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-09', area: 'tui', action: '--new-instance: the GUI launch flag routes the headless build into the terminal face', ds: 'local FS', scenario: 'the recognized GUI flag is a GUI launch (main.go hands it to the GUI face with the multi-instance opt-out in the environment) — in the headless build that face is the terminal browser, so s3b --new-instance over pipes boots the same face TUI-01 pins: the header carries the source crumb and the build version, and :q exits 0', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-09', area: 'tui', action: '--new-instance: the GUI launch flag routes the headless build into the terminal face', ds: 'local FS', scenario: 'the recognized GUI flag is a GUI launch (main.go hands it to the GUI face with the multi-instance opt-out in the environment) — in the headless build that face is the terminal browser, so s3b --new-instance over pipes boots the same face TUI-01 pins (the empty-rail greeting, :import-legacy seating the store\'s source): the header carries the source crumb and the build version, and :q exits 0', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       const f = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'docs'), 'the boot listing');
       need((f.lines[0] || '').includes('lab'), 'header must carry the source crumb: ' + f.lines[0]);
       need((f.lines[0] || '').includes(VERSION), 'header must carry the build version: ' + f.lines[0]);
@@ -3152,6 +3193,7 @@ async function tuiBattery() {
     const up = path.join(ART, 'tui-s3-up.txt');
     await writeFile(up, payload);
     const verdict = await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
       const rail = tuiAt(boot, 'tuis3');
       need(rail, 'the tuis3 rail row must be on the boot frame');
@@ -3189,8 +3231,8 @@ async function tuiBattery() {
       const at = tuiAt(bk, BUCKET);
       send('\x1b[<0;' + (at.x + 1) + ';' + (at.y + 1) + 'M');
       send('\r'); // Enter seats the bucket
-      await waitNext((fr) => tuiHas(fr, 's3://' + BUCKET), 'the seated bucket crumb');
-      const tf = await waitNext((fr) => (fr.lines || []).some((l) => /▸ tui( |$)/.test(l)), 'the tui/ folder row');
+      // the crumb change and a fast listing share one frame — one predicate
+      const tf = await waitNext((fr) => tuiHas(fr, 's3://' + BUCKET) && (fr.lines || []).some((l) => /▸ tui( |$)/.test(l)), 'the seated bucket and its tui/ folder row');
       let trow = null;
       for (let y = 0; y < (tf.lines || []).length; y++) {
         const m = (tf.lines[y] || '').match(/▸ tui( |$)/);
@@ -3250,6 +3292,7 @@ async function tuiBattery() {
 
   await verify({ id: 'TUI-11', area: 'tui', action: 'Command bar verbs and the live re-list', ds: 'local FS', scenario: ':xfers toggles the transfers panel on and off (seeded by a real upload — the panel only draws over transfer rows, so the verb rides real state both directions), :help opens the keys modal carrying the map, an unknown verb answers its flash naming :help, and a file written on disk OUTSIDE the app appears in the listing after r — the listing is a live re-list, not a cached one', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
       // the panel law: it only draws over real transfer rows (xferOn AND
       // rows present) — seed one upload first, F8 hides it, then :xfers
@@ -3305,12 +3348,13 @@ async function tuiBattery() {
     await mkdir(dl, { recursive: true });
     try {
       const verdict = await tuiDrive(async ({ send, waitNext, waitForExit }) => {
-        // the store sorts sources by name and the boot dials the FIRST —
-        // ftp-tui sorts before the local lab, so the boot seat is already
+        // the store sorts sources by name and the import dials the FIRST —
+        // ftp-tui sorts before the local lab, so the seated source is already
         // the FTP source. The rail dial walks a real round trip — away to
         // the lab, then back — so both switches redraw and every wait has
         // its frame (a re-dial of the seated row is a no-op that redraws
         // nothing, the rig-pinned law)
+        await seatLegacy(send, waitNext); // the empty session seats on demand
         const boot = await waitNext((fr) => (fr.lines || []).some((l) => l.includes(U)), 'the boot listing seated on the FTP root', 15000);
         need((boot.lines[0] || '').includes('ftp-tui'), 'the boot crumb must name the sorted-first source: ' + (boot.lines[0] || ''));
         const railRow = (frame, name) => {
@@ -3379,6 +3423,7 @@ async function tuiBattery() {
     const D = 'tui13dir';
     await rm(path.join(world, D), { recursive: true, force: true }); // idempotent pre-clean
     await rm(path.join(ART, 'tui13-dl'), { recursive: true, force: true });
+    await mkdir(path.join(ART, 'tui13-dl'), { recursive: true }); // the service refuses a destination that does not exist — the desktop picker always answers one
     // own seeds: earlier TUI rows consume the shared lab files (a full
     // battery ran this row with alpha.txt already gone), so the marks
     // never lean on residue names
@@ -3389,6 +3434,7 @@ async function tuiBattery() {
     fs.writeFileSync(path.join(world, FB), PAYB);
     try {
       const verdict = await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+        await seatLegacy(send, waitNext); // the empty session seats on demand
         const boot = await waitNext((fr) => tuiHas(fr, 'tui13-a.txt'), 'the boot listing carrying the seed');
         need((boot.lines[0] || '').includes('lab'), 'the boot crumb must name the lab: ' + (boot.lines[0] || ''));
         // F7 - the new-folder key (TUI-04 walks the :mkdir verb; the KEY
@@ -3458,7 +3504,7 @@ async function tuiBattery() {
     }
   });
 
-  await verify({ id: 'TUI-14', area: 'tui', action: 'SFTP face end to end: rail dial, honest properties, F2 rename write, byte-exact download', ds: 'SFTP (live)', scenario: 'the terminal face seats a third real wire: sftp-tui sorts AFTER the local lab so the boot stays lab-seated and the single rail dial onto the live SFTP fixture is a true seat change, the descent into the seeded tree lists the binary, Alt+Enter answers Properties with the SFTP engine honest rows (never a faked ETag), F2 renames through the prompt and the rename is a WRITE the CLI twin proves (new name byte-exact, old name gone), d downloads byte-identical, and :q exits 0', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-14', area: 'tui', action: 'SFTP face end to end: rail dial, honest properties, F2 rename write, byte-exact download', ds: 'SFTP (live)', scenario: 'the terminal face seats a third real wire: sftp-tui sorts AFTER the local lab so the import\'s dial stays lab-seated and the single rail dial onto the live SFTP fixture is a true seat change, the descent into the seeded tree lists the binary, Alt+Enter answers Properties with the SFTP engine honest rows (never a faked ETag), F2 renames through the prompt and the rename is a WRITE the CLI twin proves (new name byte-exact, old name gone), d downloads byte-identical, and :q exits 0', face: 'TUI' }, async () => {
     if (!(await portOpen(SFTP_PORT))) return skip('SFTP :2222 not reachable');
     const U = 'tui14-' + RUNID;
     const RN = 'tui14-rn-' + RUNID + '.bin';
@@ -3479,9 +3525,10 @@ async function tuiBattery() {
     try {
       const verdict = await tuiDrive(async ({ send, waitNext, waitForExit }) => {
         // the store sorts sources by name and sftp-tui sorts AFTER the
-        // local lab, so the boot seat stays the lab — the dial under test
+        // local lab, so the import's dial stays on the lab — the dial under test
         // is one real seat change with fresh frames (TUI-12 needed its
         // away-and-back round trip only because ftp-tui sorted FIRST)
+        await seatLegacy(send, waitNext); // the empty session seats on demand
         const boot = await waitNext((fr) => tuiHas(fr, 'tui14-boot'), 'the boot listing carrying the own seed', 15000);
         need((boot.lines[0] || '').includes('lab'), 'the boot crumb must name the sorted-first lab: ' + (boot.lines[0] || ''));
         const railRow = (frame, name) => {

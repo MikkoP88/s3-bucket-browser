@@ -24,7 +24,7 @@ func TestSplitAccountSource(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("team-files", "logs-2026")
-	url := f.serve(t)
+	url := f.Serve(t)
 	if err := a.SaveSource(acctSource("hetzner", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestSplitAccountSourceIdempotent(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("team-files", "logs-2026")
-	url := f.serve(t)
+	url := f.Serve(t)
 	if err := a.SaveSource(acctSource("hetzner", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestSplitAccountSourceRefusals(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("team-files")
-	url := f.serve(t)
+	url := f.Serve(t)
 
 	scoped := acctSource("scoped", url)
 	scoped.Bucket = "team-files"
@@ -148,7 +148,7 @@ func TestSplitAccountSourceSeesNothing(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3() // serves ListBuckets over an empty set
-	url := f.serve(t)
+	url := f.Serve(t)
 	if err := a.SaveSource(acctSource("empty", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestCreateBucketSource(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("team-files")
-	url := f.serve(t)
+	url := f.Serve(t)
 	conn := acctSource("team-files", url)
 	conn.Bucket = "team-files"
 	if err := a.SaveSource(conn); err != nil {

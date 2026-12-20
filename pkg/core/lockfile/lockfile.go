@@ -26,6 +26,9 @@ var ErrLocked = errors.New("locked by another process")
 // instance holding the lock costs a bounded wait, never a blocked app.
 // ErrLocked comes back when the budget runs out; any other error (an
 // unusable directory, permissions) is the lock's own and returns at once.
+// TryLock itself rides out the instant a release is in flight on Windows
+// (a sibling's close-and-remove), so the loop only ever sees real
+// contention or a real fault.
 func TryLockBounded(name string, budget time.Duration) (func(), error) {
 	deadline := time.Now().Add(budget)
 	for {

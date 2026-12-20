@@ -19,6 +19,23 @@ const EventListPage = "list:page"
 
 const listPageSize = 1000
 
+// tokenSeq makes mintToken's stamps unique within the process.
+var tokenSeq atomic.Uint64
+
+// mintToken answers the token of one streamed listing or search. A
+// nanosecond stamp ALONE is not a unique ID: two streams started within
+// the same clock tick (the Windows timer's resolution is coarse; a
+// refresh following a change nudge is a common pair) answer the same
+// token, and the second registration overwrites the first's cancel
+// entry — the first stream's own cleanup then deletes the second's, so
+// CancelList can no longer cancel the live stream — while a consumer
+// that retired the first token drops the second stream's pages: a
+// listing that never lands. The stamp stays first (sortable, legible in
+// logs); the counter makes it unique.
+func mintToken(prefix string) string {
+	return fmt.Sprintf("%s%d-%d", prefix, time.Now().UnixNano(), tokenSeq.Add(1))
+}
+
 // listWatchdog bounds how long a listing stream may go without producing
 // a page. A slow-but-alive endpoint resets it with every page (a million
 // object walk can run for minutes, page after page); a dead one — a
@@ -126,7 +143,7 @@ func (a *App) streamListing(bucket, prefix, label string, walk func(context.Cont
 		return "", errNoContext
 	}
 	prefix = dirPrefix(prefix)
-	token := fmt.Sprintf("l%d", time.Now().UnixNano())
+	token := mintToken("l")
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.streamMu.Lock()
 	a.streams[token] = cancel

@@ -21,7 +21,7 @@ func TestEditObjectPullIsCancellableTask(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "big.bin", "staged bytes")
+	f.Seed("docs", "big.bin", "staged bytes")
 	release := make(chan struct{})
 	released := false
 	letGo := func() {
@@ -39,9 +39,9 @@ func TestEditObjectPullIsCancellableTask(t *testing.T) {
 		f.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	f.mu.Lock()
-	f.url = srv.URL
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.URL = srv.URL
+	f.Mu.Unlock()
 	if err := a.SaveSource(fakeS3Source("edits", srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -94,8 +94,8 @@ func TestEditObjectPullSettlesAndRegistersSession(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "hello edit")
-	url := f.serve(t)
+	f.Seed("docs", "notes.md", "hello edit")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("edits2", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestUploadEditDeadlineBreaksSilentWedge(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "v1")
+	f.Seed("docs", "notes.md", "v1")
 	// release lets cleanup tear the wedge down even if the client's abort
 	// never reaches the parked handler as a context cancellation (the
 	// verdict contract is uploadEdit's bounded return, not the rig's
@@ -181,9 +181,9 @@ func TestUploadEditDeadlineBreaksSilentWedge(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Cleanup(func() { close(release) })
-	f.mu.Lock()
-	f.url = srv.URL
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.URL = srv.URL
+	f.Mu.Unlock()
 	if err := a.SaveSource(fakeS3Source("editwedge", srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestWatchEditorVoicesAndRetriesFailingPush(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "v1")
+	f.Seed("docs", "notes.md", "v1")
 	var fault atomic.Bool
 	fault.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -246,9 +246,9 @@ func TestWatchEditorVoicesAndRetriesFailingPush(t *testing.T) {
 		f.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	f.mu.Lock()
-	f.url = srv.URL
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.URL = srv.URL
+	f.Mu.Unlock()
 	if err := a.SaveSource(fakeS3Source("editf", srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -288,9 +288,9 @@ func TestWatchEditorVoicesAndRetriesFailingPush(t *testing.T) {
 	// the endpoint recovers: the retry lands and clears both flags
 	fault.Store(false)
 	waitFor("recovered", func(e EditInfo) bool { return !e.Dirty && !e.PushFailed })
-	f.mu.Lock()
-	got := f.objects["docs"]["notes.md"]
-	f.mu.Unlock()
+	f.Mu.Lock()
+	got := f.Objects["docs"]["notes.md"]
+	f.Mu.Unlock()
 	if got != "v2 edited content" {
 		t.Fatalf("object content = %q, want the edited bytes", got)
 	}
@@ -316,7 +316,7 @@ func TestStopEditUploadFailureKeepsSession(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "v1")
+	f.Seed("docs", "notes.md", "v1")
 	var fault atomic.Bool
 	fault.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -330,9 +330,9 @@ func TestStopEditUploadFailureKeepsSession(t *testing.T) {
 		f.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	f.mu.Lock()
-	f.url = srv.URL
-	f.mu.Unlock()
+	f.Mu.Lock()
+	f.URL = srv.URL
+	f.Mu.Unlock()
 	if err := a.SaveSource(fakeS3Source("editstop", srv.URL)); err != nil {
 		t.Fatal(err)
 	}
@@ -359,9 +359,9 @@ func TestStopEditUploadFailureKeepsSession(t *testing.T) {
 	if len(sessions) != 1 || !sessions[0].Dirty || !sessions[0].PushFailed {
 		t.Fatalf("EditingFiles = %+v, want one dirty+pushFailed survivor", sessions)
 	}
-	f.mu.Lock()
-	got := f.objects["docs"]["notes.md"]
-	f.mu.Unlock()
+	f.Mu.Lock()
+	got := f.Objects["docs"]["notes.md"]
+	f.Mu.Unlock()
 	if got != "v1" {
 		t.Fatalf("object content = %q, want the pre-edit bytes", got)
 	}
@@ -379,9 +379,9 @@ func TestStopEditUploadFailureKeepsSession(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	f.mu.Lock()
-	got = f.objects["docs"]["notes.md"]
-	f.mu.Unlock()
+	f.Mu.Lock()
+	got = f.Objects["docs"]["notes.md"]
+	f.Mu.Unlock()
 	if got != "v2 after failed stop" {
 		t.Fatalf("object content = %q, want the edited bytes", got)
 	}
@@ -409,8 +409,8 @@ func TestStopEditRetiresStagedFile(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "staged v1")
-	url := f.serve(t)
+	f.Seed("docs", "notes.md", "staged v1")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("editret", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -448,8 +448,8 @@ func TestEditObjectRefocusesExistingSession(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "notes.md", "remote v1")
-	url := f.serve(t)
+	f.Seed("docs", "notes.md", "remote v1")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("editrf", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -510,8 +510,8 @@ func TestWatcherEndsSessionWhenStagedFileRemoved(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
-	f.seed("docs", "gone.md", "v1")
-	url := f.serve(t)
+	f.Seed("docs", "gone.md", "v1")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("editrm", url)); err != nil {
 		t.Fatal(err)
 	}
@@ -548,8 +548,8 @@ func TestEditObjectContainsTraversalKeys(t *testing.T) {
 	a.Startup(context.Background())
 	f := newFakeS3("docs")
 	const key = "../../escape.txt"
-	f.seed("docs", key, "payload")
-	url := f.serve(t)
+	f.Seed("docs", key, "payload")
+	url := f.Serve(t)
 	if err := a.SaveSource(fakeS3Source("editesc", url)); err != nil {
 		t.Fatal(err)
 	}

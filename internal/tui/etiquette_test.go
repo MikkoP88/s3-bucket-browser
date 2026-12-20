@@ -179,7 +179,7 @@ func TestAsciiWantedLocaleTable(t *testing.T) {
 func TestASCIIFramesArePureASCII(t *testing.T) {
 	// The real boot path: S3B_TUI_ASCII=1 → NewApp seats the ASCII set.
 	t.Setenv("S3B_TUI_ASCII", "1")
-	app, b, root := newTestBrowser(t)
+	app, b, _, root := newLocalBrowser(t)
 	if !glyphASCII {
 		t.Fatal("S3B_TUI_ASCII=1 must seat the ASCII glyph set at boot")
 	}
@@ -229,7 +229,12 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		}, func() { app.PopModal() }, "4096 bytes"},
 		{"rename prompt", func() { app.handle(KeyEvent{Key: KeyF2}) }, func() { app.PopModal() }, "Rename"},
 		{"new folder prompt", func() { app.handle(KeyEvent{Key: KeyF7}) }, func() { app.PopModal() }, "folder"},
-		{"delete confirm", func() { app.handle(KeyEvent{Key: KeyDelete}) }, func() { app.PopModal() }, "Delete"},
+		// The delete dialog outlives its frame: the count lands off-loop,
+		// so the rig rides it to the armed preview before walking away
+		// (a worker left in flight would read a glyph set a later test
+		// swaps).
+		{"delete confirm", func() { app.handle(KeyEvent{Key: KeyDelete}) }, func() {}, "Delete"},
+		{"delete counted", func() { waitReady(t, app) }, func() { app.PopModal() }, "file(s)"},
 		{"error toast", func() { b.flash(string(glCross)+" "+strings.Repeat("the wire refused the request; ", 4), false) }, func() { b.toast = "" }, "the wire"},
 	}
 	for _, st := range states {
@@ -294,7 +299,7 @@ func TestTruncateFitsGlyphSets(t *testing.T) {
 // no menu or modal is painted over it), and no draw path panics at any
 // size down to 1x1. At exactly 40x8 the face lays out again.
 func TestTinyTerminalDrawsSizeMessage(t *testing.T) {
-	app, b, _ := newTestBrowser(t)
+	app, b, _, _ := newLocalBrowser(t)
 	waitRows(t, app, b, 4)
 	msg, hint := "terminal too small", fmt.Sprintf("need at least %dx%d", minCols, minRows)
 	clip := func(s string, w int) string {
@@ -349,7 +354,7 @@ func TestTinyTerminalDrawsSizeMessage(t *testing.T) {
 // paints one frame at once and coalesces the rest onto the timer — one
 // more frame when it fires — never a frame per event.
 func TestRepaintCap(t *testing.T) {
-	app, b, _ := newTestBrowser(t)
+	app, b, _, _ := newLocalBrowser(t)
 	waitRows(t, app, b, 4)
 	screenToBuffer(app)
 
@@ -406,7 +411,7 @@ func TestRepaintCap(t *testing.T) {
 // clears the screen and the next flush re-emits every cell (a stray
 // message from a background job, a torn frame over a slow link).
 func TestCtrlLRepaintsEverything(t *testing.T) {
-	app, b, _ := newTestBrowser(t)
+	app, b, _, _ := newLocalBrowser(t)
 	waitRows(t, app, b, 4)
 	buf := screenToBuffer(app)
 	app.paint()
@@ -478,7 +483,7 @@ func TestTryPostDropsWhenFull(t *testing.T) {
 // press selects a row when tracking is on).
 func TestMouseOff(t *testing.T) {
 	t.Setenv("S3B_TUI_MOUSE", "0")
-	app, b, _ := newTestBrowser(t)
+	app, b, _, _ := newLocalBrowser(t)
 	if app.screen.mouse {
 		t.Fatal("S3B_TUI_MOUSE=0 must turn tracking off")
 	}
@@ -516,7 +521,7 @@ func TestMouseOff(t *testing.T) {
 
 	// Control: tracking on → the same press selects.
 	t.Setenv("S3B_TUI_MOUSE", "")
-	app2, b2, _ := newTestBrowser(t)
+	app2, b2, _, _ := newLocalBrowser(t)
 	if !app2.screen.mouse {
 		t.Fatal("tracking must default to on")
 	}

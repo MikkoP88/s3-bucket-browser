@@ -193,7 +193,7 @@ func (a *App) Search(scope SearchScope, opts SearchOptions) (string, error) {
 		return "", fmt.Errorf("unknown search scope %q", scope.Mode)
 	}
 
-	token := fmt.Sprintf("s%d", time.Now().UnixNano())
+	token := mintToken("s")
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.searchMu.Lock()
 	a.searches[token] = cancel

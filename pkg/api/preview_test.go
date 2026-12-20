@@ -35,8 +35,8 @@ func TestPreviewS3Leg(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("pics")
-	f.seed("pics", "shot.png", string(smallPNG(t)))
-	if err := a.SaveSource(fakeS3Source("shots", f.serve(t))); err != nil {
+	f.Seed("pics", "shot.png", string(smallPNG(t)))
+	if err := a.SaveSource(fakeS3Source("shots", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -57,7 +57,7 @@ func TestPreviewS3Leg(t *testing.T) {
 	// the object past the bound: the wire serves the window, ContentRange
 	// speaks the total past the cut, and Truncated is the honest word
 	big := strings.Repeat("x", PreviewMaxBytes+7)
-	f.seed("pics", "huge.png", big)
+	f.Seed("pics", "huge.png", big)
 	p, err = a.PreviewData(PreviewTarget{Kind: "s3", Source: "shots", Bucket: "pics", Key: "huge.png"})
 	if err != nil {
 		t.Fatalf("preview oversized s3: %v", err)
@@ -199,8 +199,8 @@ func TestPreviewCallerCap(t *testing.T) {
 	a := newTestApp(t)
 	a.Startup(context.Background())
 	f := newFakeS3("pics")
-	f.seed("pics", "tile.png", strings.Repeat("x", 4096))
-	if err := a.SaveSource(fakeS3Source("shots", f.serve(t))); err != nil {
+	f.Seed("pics", "tile.png", strings.Repeat("x", 4096))
+	if err := a.SaveSource(fakeS3Source("shots", f.Serve(t))); err != nil {
 		t.Fatal(err)
 	}
 
@@ -224,7 +224,7 @@ func TestPreviewCallerCap(t *testing.T) {
 	}
 
 	// zero and negatives mean the full bound; oversized clamps to it
-	f.seed("pics", "huge.png", strings.Repeat("x", PreviewMaxBytes+7))
+	f.Seed("pics", "huge.png", strings.Repeat("x", PreviewMaxBytes+7))
 	for _, mb := range []int64{0, -5, PreviewMaxBytes + 4096} {
 		p, err := a.PreviewData(PreviewTarget{Kind: "s3", Source: "shots", Bucket: "pics", Key: "huge.png", MaxBytes: mb})
 		if err != nil {

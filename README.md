@@ -206,6 +206,7 @@ Prebuilt artifacts are attached to every [`v*` release](https://github.com/Mikko
 ## Documentation
 
 - **[GUI usage guide](docs/usage.md)** — the full walkthrough with screenshots (same content as the in-app guide)
+- **[Terminal face guide](docs/tui.md)** — `s3b tui`: the whole browser in any terminal, built on the service the GUI binds — how it works, its keys and commands, how it is tested
 - **[CLI quickstart](docs/cli-quickstart.md)** — connect, browse, transfer and the safety ladder, one guided page
 - **[CLI reference](docs/cli.md)** — every command, generated from the cobra tree
 - **[Build from source](docs/build.md)** — every flavor: Windows, Linux, macOS, headless CLI, browser-driven

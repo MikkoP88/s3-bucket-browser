@@ -21,15 +21,15 @@ import (
 // itself failing: the wire's silence is not an empty destination.
 func TestRenameRefusesWhenProbeFails(t *testing.T) {
 	a, f := adminLogRig(t)
-	f.seed("docs", "old.txt", "body")
-	f.fault("HEAD", "docs", "new.txt", 5) // outlasts the SDK retryer's attempts
+	f.Seed("docs", "old.txt", "body")
+	f.Fault("HEAD", "docs", "new.txt", 5) // outlasts the SDK retryer's attempts
 	mu, lines := captureLogLines(t)
 
 	if err := a.RenameObject("docs", "old.txt", "new.txt"); err == nil ||
 		!strings.Contains(err.Error(), "could not check whether new.txt exists") {
 		t.Fatalf("rename onto an unprobeable key = %v, want the refusal", err)
 	}
-	if got := f.keys("docs"); len(got) != 1 || got[0] != "old.txt" {
+	if got := f.Keys("docs"); len(got) != 1 || got[0] != "old.txt" {
 		t.Fatalf("store after the refused rename: %v, want old.txt only", got)
 	}
 	mu.Lock()
@@ -51,14 +51,14 @@ func TestRenameRefusesWhenProbeFails(t *testing.T) {
 // answer refuses the rename the same way.
 func TestRenameFolderRefusesWhenWalkFails(t *testing.T) {
 	a, f := adminLogRig(t)
-	f.seed("docs", "old/inner.txt", "body")
-	f.fault("LIST", "docs", "new/", 5) // the walk leg, same retry arithmetic
+	f.Seed("docs", "old/inner.txt", "body")
+	f.Fault("LIST", "docs", "new/", 5) // the walk leg, same retry arithmetic
 
 	if err := a.RenameObject("docs", "old/", "new"); err == nil ||
 		!strings.Contains(err.Error(), "could not check what lives under new/") {
 		t.Fatalf("folder rename with an unanswerable walk = %v, want the refusal", err)
 	}
-	if got := f.keys("docs"); len(got) != 1 || got[0] != "old/inner.txt" {
+	if got := f.Keys("docs"); len(got) != 1 || got[0] != "old/inner.txt" {
 		t.Fatalf("store after the refused folder rename: %v, want old/inner.txt only", got)
 	}
 }
@@ -68,14 +68,14 @@ func TestRenameFolderRefusesWhenWalkFails(t *testing.T) {
 // says "already exists" and nothing moves.
 func TestRenameOntoExistingStillRefuses(t *testing.T) {
 	a, f := adminLogRig(t)
-	f.seed("docs", "old.txt", "body")
-	f.seed("docs", "new.txt", "resident")
+	f.Seed("docs", "old.txt", "body")
+	f.Seed("docs", "new.txt", "resident")
 
 	if err := a.RenameObject("docs", "old.txt", "new.txt"); err == nil ||
 		!strings.Contains(err.Error(), "new.txt already exists") {
 		t.Fatalf("rename onto a resident = %v, want the refusal", err)
 	}
-	if got := f.keys("docs"); len(got) != 2 {
+	if got := f.Keys("docs"); len(got) != 2 {
 		t.Fatalf("store after the refused rename: %v, want both residents", got)
 	}
 }
@@ -85,8 +85,8 @@ func TestRenameOntoExistingStillRefuses(t *testing.T) {
 // for that item, not permission to overwrite.
 func TestCopySelectionSkipFailsClosed(t *testing.T) {
 	a, f := adminLogRig(t)
-	f.seed("docs", "old.txt", "body")
-	f.fault("HEAD", "docs", "copy/old.txt", 5) // the destination the skip gate reads
+	f.Seed("docs", "old.txt", "body")
+	f.Fault("HEAD", "docs", "copy/old.txt", 5) // the destination the skip gate reads
 
 	res, err := a.CopySelection("docs", []string{"old.txt"}, "docs", "copy/", false, PolicySkip, nil)
 	if err != nil {
@@ -98,7 +98,7 @@ func TestCopySelectionSkipFailsClosed(t *testing.T) {
 	if res.Copied != 0 || res.Skipped != 0 {
 		t.Fatalf("nothing may move on a failed probe: copied=%d skipped=%d", res.Copied, res.Skipped)
 	}
-	if got := f.keys("docs"); len(got) != 1 || got[0] != "old.txt" {
+	if got := f.Keys("docs"); len(got) != 1 || got[0] != "old.txt" {
 		t.Fatalf("store after the failed copy: %v, want old.txt only", got)
 	}
 }
@@ -108,8 +108,8 @@ func TestCopySelectionSkipFailsClosed(t *testing.T) {
 // assumed.
 func TestCopySelectionRenameFailsClosed(t *testing.T) {
 	a, f := adminLogRig(t)
-	f.seed("docs", "old.txt", "body")
-	f.fault("HEAD", "docs", "copy/old.txt", 5)
+	f.Seed("docs", "old.txt", "body")
+	f.Fault("HEAD", "docs", "copy/old.txt", 5)
 
 	res, err := a.CopySelection("docs", []string{"old.txt"}, "docs", "copy/", false, PolicyRename, nil)
 	if err != nil {
@@ -129,12 +129,12 @@ func TestCopySelectionRenameFailsClosed(t *testing.T) {
 // the clean key and the guard's real destination.
 func TestRenameRootFileLandsCleanKey(t *testing.T) {
 	a, f := adminLogRig(t)
-	f.seed("docs", "old.txt", "body")
+	f.Seed("docs", "old.txt", "body")
 
 	if err := a.RenameObject("docs", "old.txt", "new.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.keys("docs"); len(got) != 1 || got[0] != "new.txt" {
+	if got := f.Keys("docs"); len(got) != 1 || got[0] != "new.txt" {
 		t.Fatalf("root rename landed at %v, want the clean key new.txt", got)
 	}
 }
@@ -163,7 +163,7 @@ func guardFiles(t *testing.T) []string {
 func TestUploadSkipFailsClosed(t *testing.T) {
 	a, f := adminLogRig(t)
 	paths := guardFiles(t)
-	f.fault("HEAD", "docs", "a.txt", 5)
+	f.Fault("HEAD", "docs", "a.txt", 5)
 
 	id, err := a.Upload(paths, "docs", "", PolicySkip, 0, nil)
 	if err != nil {
@@ -173,7 +173,7 @@ func TestUploadSkipFailsClosed(t *testing.T) {
 	if !strings.Contains(ji.Error, "could not check whether s3://docs/a.txt is taken") {
 		t.Fatalf("job error = %q, want the illegible-destination failure", ji.Error)
 	}
-	if got := f.keys("docs"); len(got) != 1 || got[0] != "b.txt" {
+	if got := f.Keys("docs"); len(got) != 1 || got[0] != "b.txt" {
 		t.Fatalf("store after the failed upload: %v, want b.txt only", got)
 	}
 }
@@ -184,7 +184,7 @@ func TestUploadSkipFailsClosed(t *testing.T) {
 func TestUploadRenameFailsClosed(t *testing.T) {
 	a, f := adminLogRig(t)
 	paths := guardFiles(t)
-	f.fault("HEAD", "docs", "a.txt", 5)
+	f.Fault("HEAD", "docs", "a.txt", 5)
 
 	id, err := a.Upload(paths, "docs", "", PolicyRename, 0, nil)
 	if err != nil {
@@ -194,7 +194,7 @@ func TestUploadRenameFailsClosed(t *testing.T) {
 	if !strings.Contains(ji.Error, "could not check whether a.txt is free") {
 		t.Fatalf("job error = %q, want the unvouched-name failure", ji.Error)
 	}
-	if got := f.keys("docs"); len(got) != 1 || got[0] != "b.txt" {
+	if got := f.Keys("docs"); len(got) != 1 || got[0] != "b.txt" {
 		t.Fatalf("store after the failed upload: %v, want b.txt only", got)
 	}
 }
