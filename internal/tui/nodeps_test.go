@@ -7,7 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -24,6 +24,17 @@ import (
 // covers. cmd/s3b joins the list in the CLI-drop round (it still links
 // internal/cli today).
 var noDepsRoots = []string{"./pkg/api", "./internal/tui"}
+
+// crossTargets is the matrix scripts/static-check.sh builds. The source
+// pins walk every one of them from whatever host runs the suite: a
+// platform-specific dependency is only visible under its own GOOS
+// (go-keyring reaches the macOS keychain through /usr/bin/security — a
+// fact the Windows and Linux runs could not see).
+var crossTargets = [][2]string{
+	{"linux", "amd64"}, {"linux", "arm64"},
+	{"darwin", "amd64"}, {"darwin", "arm64"},
+	{"windows", "amd64"}, {"windows", "arm64"},
+}
 
 // execAllowList names every first-party file allowed to spawn or look
 // up an external program — each an OPTIONAL integration that degrades
@@ -56,9 +67,22 @@ var execAllowList = []string{
 //	                                               only a command the user
 //	                                               configured in their own
 //	                                               profile file.
+//	github.com/zalando/go-keyring                 the OS keyring. Linux rides
+//	                                               the Secret Service over
+//	                                               godbus (above); macOS reaches
+//	                                               the keychain through the
+//	                                               system's own /usr/bin/security
+//	                                               tool — an OS component, never
+//	                                               a dependency to install, and
+//	                                               when it is missing the bounded
+//	                                               probe fails and the store
+//	                                               falls back to the plaintext
+//	                                               0600 file (or answers
+//	                                               ErrSecureNeedsKeyring).
 var execDepsAllowList = []string{
 	"github.com/godbus/dbus/v5",
 	"github.com/aws/aws-sdk-go-v2/credentials/processcreds",
+	"github.com/zalando/go-keyring",
 }
 
 // spawnFuncs are the process-spawning call targets the pin forbids
@@ -99,40 +123,51 @@ func goList(t *testing.T, env []string, args ...string) string {
 	return string(out)
 }
 
-// TestNoCgoInClosure pins that the face's dependency closure is pure
-// Go: with CGO_ENABLED=0 the resolved import set contains no runtime/
-// cgo and no first-party package carries CgoFiles. The binary that
-// ships is built exactly this way (scripts/static-check.sh).
+// closure resolves the dependency closure of noDepsRoots for one cross
+// target (CGO off, exactly as the shipped binary is built) in the given
+// format.
+func closure(t *testing.T, target [2]string, format string) string {
+	t.Helper()
+	env := []string{"CGO_ENABLED=0", "GOOS=" + target[0], "GOARCH=" + target[1]}
+	return goList(t, env, append([]string{"-deps", "-f", format}, noDepsRoots...)...)
+}
+
+// TestNoCgoInClosure pins, for every cross target, that the face's
+// dependency closure is pure Go: with CGO_ENABLED=0 the resolved import
+// set contains no runtime/cgo and no first-party package carries
+// CgoFiles. The binary that ships is built exactly this way
+// (scripts/static-check.sh).
 func TestNoCgoInClosure(t *testing.T) {
-	out := goList(t, []string{"CGO_ENABLED=0"}, append([]string{"-deps", "-f", `{{.ImportPath}}|{{len .CgoFiles}}`}, noDepsRoots...)...)
-	sawRuntime := false
-	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
-		pkgPath, cgo, _ := strings.Cut(line, "|")
-		if pkgPath == "runtime" {
-			sawRuntime = true
+	for _, target := range crossTargets {
+		out := closure(t, target, `{{.ImportPath}}|{{len .CgoFiles}}`)
+		sawRuntime := false
+		for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+			pkgPath, cgo, _ := strings.Cut(line, "|")
+			if pkgPath == "runtime" {
+				sawRuntime = true
+			}
+			if pkgPath == "runtime/cgo" {
+				t.Errorf("%s/%s: runtime/cgo is in the closure of %s — a dependency pulled in cgo; the TUI must stay pure Go", target[0], target[1], strings.Join(noDepsRoots, ", "))
+			}
+			if strings.HasPrefix(pkgPath, modulePath+"/") && cgo != "0" {
+				t.Errorf("%s/%s: %s has CgoFiles — first-party code must not use cgo", target[0], target[1], pkgPath)
+			}
 		}
-		if pkgPath == "runtime/cgo" {
-			t.Fatalf("runtime/cgo is in the closure of %s — a dependency pulled in cgo; the TUI must stay pure Go", strings.Join(noDepsRoots, ", "))
+		if !sawRuntime {
+			t.Errorf("%s/%s: go list returned no runtime package — the closure was not resolved:\n%s", target[0], target[1], out)
 		}
-		if strings.HasPrefix(pkgPath, modulePath+"/") && cgo != "0" {
-			t.Fatalf("%s has CgoFiles — first-party code must not use cgo", pkgPath)
-		}
-	}
-	if !sawRuntime {
-		t.Fatalf("go list returned no runtime package — the closure was not resolved:\n%s", out)
 	}
 }
 
 // TestNoExternalProgramsOutsideAllowList walks every non-test Go file
-// of every first-party package in the face's closure and forbids
-// process spawning / program lookup outside execAllowList; and pins
-// the third-party packages allowed to import os/exec at all. A new
-// optional integration must be added to the list with its honest-
-// degradation story, in the same change that introduces it.
+// of every first-party package in the face's closure — on every cross
+// target — and forbids process spawning / program lookup outside
+// execAllowList; and pins the third-party packages allowed to import
+// os/exec at all. A new optional integration must be added to the list
+// with its honest-degradation story, in the same change that
+// introduces it.
 func TestNoExternalProgramsOutsideAllowList(t *testing.T) {
 	root := moduleRoot(t)
-	out := goList(t, nil, append([]string{"-deps", "-f", `{{.ImportPath}}|{{.Dir}}|{{join .GoFiles ","}}|{{join .Imports ","}}`}, noDepsRoots...)...)
-
 	allowed := map[string]bool{}
 	for _, f := range execAllowList {
 		allowed[filepath.FromSlash(f)] = true
@@ -144,6 +179,16 @@ func TestNoExternalProgramsOutsideAllowList(t *testing.T) {
 	for _, p := range execDepsAllowList {
 		depsAllowed[p] = true
 	}
+	for _, target := range crossTargets {
+		checkTarget(t, root, target, allowed, depsAllowed)
+	}
+}
+
+// checkTarget runs the external-program pin for one cross target.
+func checkTarget(t *testing.T, root string, target [2]string, allowed, depsAllowed map[string]bool) {
+	t.Helper()
+	osName, arch := target[0], target[1]
+	out := closure(t, target, `{{.ImportPath}}|{{.Dir}}|{{join .GoFiles ","}}|{{join .Imports ","}}`)
 
 	var offenders []string
 	spawns := map[string]int{} // compiled allow-list files → spawn call count
@@ -151,7 +196,7 @@ func TestNoExternalProgramsOutsideAllowList(t *testing.T) {
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		parts := strings.Split(line, "|")
 		if len(parts) != 4 {
-			t.Fatalf("unexpected go list record: %q", line)
+			t.Fatalf("%s/%s: unexpected go list record: %q", osName, arch, line)
 		}
 		pkgPath, dir, files, imports := parts[0], parts[1], parts[2], parts[3]
 		firstParty := strings.HasPrefix(pkgPath, modulePath+"/")
@@ -162,7 +207,7 @@ func TestNoExternalProgramsOutsideAllowList(t *testing.T) {
 			continue
 		}
 		fset := token.NewFileSet()
-		for _, name := range strings.Split(files, ",") {
+		for name := range strings.SplitSeq(files, ",") {
 			path := filepath.Join(dir, name)
 			rel, err := filepath.Rel(root, path)
 			if err != nil {
@@ -181,29 +226,24 @@ func TestNoExternalProgramsOutsideAllowList(t *testing.T) {
 	}
 	sort.Strings(offenders)
 	for _, o := range offenders {
-		t.Error(o)
+		t.Errorf("%s/%s: %s", osName, arch, o)
 	}
-	// Every allow-list entry this GOOS compiles must still carry a spawn
-	// — an entry whose call disappeared is a stale exemption.
+	// Every allow-list entry this target compiles must still carry a
+	// spawn — an entry whose call disappeared is a stale exemption.
 	for rel := range compiled {
 		if spawns[rel] == 0 {
-			t.Errorf("execAllowList entry %s no longer spawns anything — remove it", filepath.ToSlash(rel))
+			t.Errorf("%s/%s: execAllowList entry %s no longer spawns anything — remove it", osName, arch, filepath.ToSlash(rel))
 		}
 	}
-	// At least one allow-list entry must be exercised on every platform,
-	// or the pin is vacuous.
+	// At least one allow-list entry must be exercised on every target,
+	// or the pin is vacuous there.
 	if len(compiled) == 0 {
-		t.Fatalf("no allow-list file was compiled under GOOS=%s — the pin walked nothing", goos())
+		t.Errorf("%s/%s: no allow-list file was compiled — the pin walked nothing", osName, arch)
 	}
 }
 
 func hasImport(joined, imp string) bool {
-	for _, s := range strings.Split(joined, ",") {
-		if s == imp {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Split(joined, ","), imp)
 }
 
 // spawnCallsIn parses one Go file and returns the "pkg.Func:line"
@@ -289,5 +329,3 @@ func TestTUIImportsOnlyAPIAndInternal(t *testing.T) {
 		t.Errorf("internal/tui imports %s — only pkg/api and internal/* are allowed", b)
 	}
 }
-
-func goos() string { return runtime.GOOS }

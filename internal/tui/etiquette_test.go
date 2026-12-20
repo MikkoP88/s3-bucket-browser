@@ -440,15 +440,22 @@ func TestCtrlLRepaintsEverything(t *testing.T) {
 
 // TestTryPostDropsWhenFull pins the lossy nudge path: TryPost never
 // blocks — on a full queue it answers false, and the event is gone,
-// never queued behind the burst.
+// never queued behind the burst. A bare App (no Browser seated): the
+// face's listing goroutine posts into the same queue, and on a fast
+// filesystem it lands mid-test and takes a slot the count expects free.
 func TestTryPostDropsWhenFull(t *testing.T) {
-	app, _, _ := newTestBrowser(t)
+	t.Setenv("S3B_TUI_SIZE", "100x24")
+	app, err := NewApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.term.Close)
 	if !app.TryPost(AppMsg{Kind: MsgTick}) {
 		t.Fatal("TryPost on an empty queue must succeed")
 	}
 	<-app.events
 	const cap = 256 // the queue's capacity (NewApp)
-	for i := 0; i < cap; i++ {
+	for i := range cap {
 		if !app.TryPost(AppMsg{Kind: MsgTick}) {
 			t.Fatalf("TryPost %d failed before the queue was full", i)
 		}

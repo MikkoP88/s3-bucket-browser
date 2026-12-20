@@ -1294,8 +1294,11 @@ no GUI runtime, no external program required to operate.
 static cross-builds with cgo off, statically linked ELF on Linux,
 and a full boot/quit session inside `alpine` and
 `gcr.io/distroless/static` — and `internal/tui/nodeps_test.go` holds
-it at the source level (no process may be spawned outside three
-optional GUI conveniences).
+it at the source level for every one of the six targets, from whatever
+host runs the suite (no process may be spawned outside three optional
+GUI conveniences and the three optional integrations the engine already
+owns — the D-Bus autolaunch, a profile's `credential_process`, and
+macOS's own `/usr/bin/security` keychain tool).
 
 **Signals.** A dropped SSH session (SIGHUP), a supervisor's SIGTERM
 or `kill -INT` ends the session the way a quit does: the face is
