@@ -1,6 +1,10 @@
 package tui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
+)
 
 // ── the command bar ─────────────────────────────────────────────────────────
 //
@@ -10,63 +14,68 @@ import "strings"
 // a command the bar answers is a line here and a line here is a command
 // that works. A name the table does not know is refused aloud with the
 // way out (:help). Arguments are the rest of the line, joined with one
-// space — a path with spaces in it is what the user typed.
+// space — a path with spaces in it is what the user typed. The names are
+// the user's grammar and stay as written; Section and What are
+// translation keys rendered through what() and sectionName().
 
 // command is one line of the bar's grammar.
 type command struct {
 	Name    string   // the primary name, as the sheet lists it
 	Aliases []string // the other names the bar answers
 	Args    string   // the argument grammar as the sheet draws it ("" when none)
-	Section string   // the sheet's group
-	What    string   // what the command does
+	Section string   // the sheet's group: a tui.section.* key
+	What    string   // what the command does: the tui.cmd.<name>.what key
 	run     func(b *Browser, args []string)
 }
 
+// what is the command's description in the seated language.
+func (c *command) what() string { return i18n.T(c.What) }
+
 // commands is the bar's grammar in the sheet's reading order.
 var commands = []command{
-	{Name: "cd", Args: "s3://bucket/prefix | NAME://dir | sub/dir", Section: "Navigate",
-		What: "Go to a location: a URI, or a path under the current one",
+	{Name: "cd", Args: "s3://bucket/prefix | NAME://dir | sub/dir", Section: "tui.section.navigate",
+		What: "tui.cmd.cd.what",
 		run: func(b *Browser, args []string) {
 			if len(args) < 1 {
-				b.flash("usage: cd s3://bucket/prefix | NAME://dir | sub/dir", false)
+				b.flash(i18n.T("tui.cmd.usage.cd"), false)
 				return
 			}
 			b.navigate(strings.Join(args, " "))
 		}},
 
-	{Name: "mkdir", Args: "NAME", Section: "Edit & transfer", What: "New folder under the current one",
+	{Name: "mkdir", Args: "NAME", Section: "tui.section.edit", What: "tui.cmd.mkdir.what",
 		run: func(b *Browser, args []string) {
 			if len(args) < 1 {
-				b.flash("usage: mkdir NAME", false)
+				b.flash(i18n.T("tui.cmd.usage.mkdir"), false)
 				return
 			}
 			b.mkdirAt(strings.Join(args, " "))
 		}},
-	{Name: "rm", Section: "Edit & transfer", What: "Delete the marked rows (the Delete Window counts first)", run: func(b *Browser, _ []string) {
+	{Name: "rm", Section: "tui.section.edit", What: "tui.cmd.rm.what", run: func(b *Browser, _ []string) {
 		b.confirmDelete()
 	}},
 
-	{Name: "xfers", Section: "View", What: "Toggle the transfers panel", run: func(b *Browser, _ []string) { b.toggleXfers() }},
-	{Name: "clear-xfers", Section: "View", What: "Drop the finished transfers", run: func(b *Browser, _ []string) { b.clearXfers() }},
-	{Name: "tasks", Section: "View", What: "Toggle the tasks panel", run: func(b *Browser, _ []string) { b.toggleTasks() }},
-	{Name: "clear-tasks", Section: "View", What: "Drop the finished tasks", run: func(b *Browser, _ []string) { b.clearTasks() }},
-	{Name: "log", Section: "View", What: "Toggle the event log drawer", run: func(b *Browser, _ []string) { b.logOn = !b.logOn }},
-	{Name: "clear-log", Section: "View", What: "Empty the event log ring", run: func(b *Browser, _ []string) {
+	{Name: "xfers", Section: "tui.section.view", What: "tui.cmd.xfers.what", run: func(b *Browser, _ []string) { b.toggleXfers() }},
+	{Name: "clear-xfers", Section: "tui.section.view", What: "tui.cmd.clear-xfers.what", run: func(b *Browser, _ []string) { b.clearXfers() }},
+	{Name: "tasks", Section: "tui.section.view", What: "tui.cmd.tasks.what", run: func(b *Browser, _ []string) { b.toggleTasks() }},
+	{Name: "clear-tasks", Section: "tui.section.view", What: "tui.cmd.clear-tasks.what", run: func(b *Browser, _ []string) { b.clearTasks() }},
+	{Name: "log", Section: "tui.section.view", What: "tui.cmd.log.what", run: func(b *Browser, _ []string) { b.logOn = !b.logOn }},
+	{Name: "clear-log", Section: "tui.section.view", What: "tui.cmd.clear-log.what", run: func(b *Browser, _ []string) {
 		b.logs = nil
-		b.flash("event log cleared", true)
+		b.flash(i18n.T("tui.cmd.logCleared"), true)
 	}},
-	{Name: "refresh", Aliases: []string{"r"}, Section: "View", What: "Re-list the seat (the fold and the selection stay)",
+	{Name: "refresh", Aliases: []string{"r"}, Section: "tui.section.view", What: "tui.cmd.refresh.what",
 		run: func(b *Browser, _ []string) { b.reload() }},
-	{Name: "repaint", Section: "View", What: "Repaint the whole frame (a torn or stale screen)", run: func(b *Browser, _ []string) {
+	{Name: "repaint", Section: "tui.section.view", What: "tui.cmd.repaint.what", run: func(b *Browser, _ []string) {
 		b.app.Repaint()
 	}},
-	{Name: "mouse", Section: "View", What: "How the mouse switch is set", run: func(b *Browser, _ []string) {
+	{Name: "mouse", Section: "tui.section.view", What: "tui.cmd.mouse.what", run: func(b *Browser, _ []string) {
 		// S3B_TUI_MOUSE=0 is the boot-time switch; the runtime toggle is
 		// the honest report until it lands.
-		b.flash("mouse tracking is a boot-time setting (S3B_TUI_MOUSE=0)", false)
+		b.flash(i18n.T("tui.cmd.mouseBootTime"), false)
 	}},
 
-	{Name: "sources", Args: "[NAME]", Section: "Sources", What: "Focus the source rail; with a name, seat that source",
+	{Name: "sources", Args: "[NAME]", Section: "tui.section.sources", What: "tui.cmd.sources.what",
 		run: func(b *Browser, args []string) {
 			b.pane, b.panel = true, panelNone
 			if len(args) > 0 {
@@ -75,49 +84,49 @@ var commands = []command{
 					b.dial(i)
 					return
 				}
-				b.flash("unknown source: "+name, false)
+				b.flash(i18n.T("tui.cmd.unknownSource", "name", name), false)
 			}
 		}},
-	{Name: "source-new", Aliases: []string{"add-source"}, Section: "Sources", What: "Add a data source (the source editor)",
+	{Name: "source-new", Aliases: []string{"add-source"}, Section: "tui.section.sources", What: "tui.cmd.source-new.what",
 		run: func(b *Browser, _ []string) { b.addSource() }},
-	{Name: "source-edit", Section: "Sources", What: "Edit the seated source", run: func(b *Browser, _ []string) { b.editSeated() }},
-	{Name: "source-remove", Section: "Sources", What: "Remove the highlighted or seated source", run: func(b *Browser, _ []string) {
+	{Name: "source-edit", Section: "tui.section.sources", What: "tui.cmd.source-edit.what", run: func(b *Browser, _ []string) { b.editSeated() }},
+	{Name: "source-remove", Section: "tui.section.sources", What: "tui.cmd.source-remove.what", run: func(b *Browser, _ []string) {
 		b.promptRemoveSource()
 	}},
-	{Name: "source-test", Section: "Sources", What: "Test the seated source's connection", run: func(b *Browser, _ []string) {
+	{Name: "source-test", Section: "tui.section.sources", What: "tui.cmd.source-test.what", run: func(b *Browser, _ []string) {
 		if b.seated() {
 			b.testSource(b.sel)
 		}
 	}},
-	{Name: "source-reconnect", Section: "Sources", What: "Reconnect the seated source", run: func(b *Browser, _ []string) {
+	{Name: "source-reconnect", Section: "tui.section.sources", What: "tui.cmd.source-reconnect.what", run: func(b *Browser, _ []string) {
 		if b.seated() {
 			b.reconnect(b.sel)
 		}
 	}},
-	{Name: "bucket-new", Section: "Sources", What: "New bucket on the seated S3 connection", run: func(b *Browser, _ []string) {
+	{Name: "bucket-new", Section: "tui.section.sources", What: "tui.cmd.bucket-new.what", run: func(b *Browser, _ []string) {
 		b.promptNewBucket(b.sourceName())
 	}},
-	{Name: "copy-url", Section: "Sources", What: "Copy the marked rows' addresses (the clipboard seam)", run: func(b *Browser, _ []string) {
+	{Name: "copy-url", Section: "tui.section.sources", What: "tui.cmd.copy-url.what", run: func(b *Browser, _ []string) {
 		b.copyUrls()
 	}},
-	{Name: "import-legacy", Section: "Sources", What: "Seat the CLI-era profiles.json sources (session-only)",
+	{Name: "import-legacy", Section: "tui.section.sources", What: "tui.cmd.import-legacy.what",
 		run: func(b *Browser, _ []string) { b.importLegacy() }},
 
-	{Name: "profile-new", Section: "Profile file", What: "New profile file", run: func(b *Browser, _ []string) { b.promptProfileNew() }},
-	{Name: "profile-open", Section: "Profile file", What: "Open a profile file", run: func(b *Browser, _ []string) { b.promptProfileOpen() }},
-	{Name: "profile-save", Aliases: []string{"save"}, Section: "Profile file", What: "Save the profile file (Save As when never saved)",
+	{Name: "profile-new", Section: "tui.section.profile", What: "tui.cmd.profile-new.what", run: func(b *Browser, _ []string) { b.promptProfileNew() }},
+	{Name: "profile-open", Section: "tui.section.profile", What: "tui.cmd.profile-open.what", run: func(b *Browser, _ []string) { b.promptProfileOpen() }},
+	{Name: "profile-save", Aliases: []string{"save"}, Section: "tui.section.profile", What: "tui.cmd.profile-save.what",
 		run: func(b *Browser, _ []string) { b.saveProfile() }},
-	{Name: "profile-save-as", Aliases: []string{"save-as"}, Section: "Profile file", What: "Save the profile file under a new name and password",
+	{Name: "profile-save-as", Aliases: []string{"save-as"}, Section: "tui.section.profile", What: "tui.cmd.profile-save-as.what",
 		run: func(b *Browser, _ []string) { b.promptProfileSaveAs() }},
-	{Name: "profile-close", Section: "Profile file", What: "Close the profile file", run: func(b *Browser, _ []string) { b.closeProfile() }},
+	{Name: "profile-close", Section: "tui.section.profile", What: "tui.cmd.profile-close.what", run: func(b *Browser, _ []string) { b.closeProfile() }},
 
-	{Name: "settings", Section: "Session", What: "Settings", run: func(b *Browser, _ []string) { b.promptSettings() }},
-	{Name: "about", Section: "Session", What: "About s3b (the About / License window)", run: func(b *Browser, _ []string) { b.promptAbout(0) }},
-	{Name: "license", Section: "Session", What: "The license page", run: func(b *Browser, _ []string) { b.promptAbout(1) }},
-	{Name: "clear", Aliases: []string{"clear-all"}, Section: "Session", What: "Clear All: reset the workspace (asks first)",
+	{Name: "settings", Section: "tui.section.session", What: "tui.cmd.settings.what", run: func(b *Browser, _ []string) { b.promptSettings() }},
+	{Name: "about", Section: "tui.section.session", What: "tui.cmd.about.what", run: func(b *Browser, _ []string) { b.promptAbout(0) }},
+	{Name: "license", Section: "tui.section.session", What: "tui.cmd.license.what", run: func(b *Browser, _ []string) { b.promptAbout(1) }},
+	{Name: "clear", Aliases: []string{"clear-all"}, Section: "tui.section.session", What: "tui.cmd.clear.what",
 		run: func(b *Browser, _ []string) { b.promptClearAll() }},
-	{Name: "help", Section: "Session", What: "The help sheet (this page's sibling lists every key)"},
-	{Name: "q", Aliases: []string{"quit", "exit"}, Section: "Session", What: "Quit (the exit guard asks first when work is in flight)",
+	{Name: "help", Section: "tui.section.session", What: "tui.cmd.help.what"},
+	{Name: "q", Aliases: []string{"quit", "exit"}, Section: "tui.section.session", What: "tui.cmd.q.what",
 		run: func(b *Browser, _ []string) { b.requestQuit() }},
 }
 
@@ -132,8 +141,10 @@ func init() {
 	}
 }
 
-// commandSections is the Commands page's reading order.
-var commandSections = []string{"Navigate", "Edit & transfer", "View", "Sources", "Profile file", "Session"}
+// commandSections is the Commands page's reading order (tui.section.*
+// keys).
+var commandSections = []string{"tui.section.navigate", "tui.section.edit", "tui.section.view",
+	"tui.section.sources", "tui.section.profile", "tui.section.session"}
 
 // lookupCommand answers the line the bar answers under the name (nil
 // when the name is unknown).
@@ -173,5 +184,5 @@ func (b *Browser) runCommand(line string) {
 		c.run(b, fields[1:])
 		return
 	}
-	b.flash("unknown command: "+fields[0]+" "+glDash+" try :help", false)
+	b.flash(i18n.T("tui.cmd.unknown", "name", fields[0]), false)
 }

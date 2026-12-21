@@ -1276,7 +1276,7 @@ bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
 | `c` · `v` · Ctrl+C | copy · paste (S3) · copy — Ctrl+C never quits |
 | Space · Ctrl+Click · Ctrl+A · `i` | mark items · select all of the filtered view (the count is said) · invert the marks (the GUI's Ctrl+I) |
 | F8 · Alt+Enter · F1 · `:help` | properties · properties · the Help sheet's *Keys* page (every key by section, folding under the arrows) · its *Commands* page |
-| F12 · Ctrl+S | Settings (six pages — Alt or Ctrl + Left/Right turns them) · save the profile file |
+| F12 · Ctrl+S | Settings (six pages — Alt or Ctrl + Left/Right turns them; the first row is the language) · save the profile file |
 | rail: `a` · `e` · `t` · `n` · `r` · Del | with the rail focused: add · edit · test · reconnect · new bucket · remove a source (F10 / `m` its menu) |
 | F5 · `r` · Tab | refresh · refresh · rail ↔ listing |
 | Esc | cancel a listing in flight · close · clear the filter · unmark |
@@ -1300,7 +1300,7 @@ Save seats the source — one bucket per S3 source); the profile file
 (`:profile-new` / `:profile-open` / `:profile-save-as`, an encrypted
 `.s3bprofile`; Ctrl+S saves; the header shows `profile: NAME ●` or
 `● N unsaved sources`); `:copy-url` for the selected rows' addresses;
-`F12` / `:settings` (glyphs, the conflict policy, the timeouts, the
+`F12` / `:settings` (the language, glyphs, the conflict policy, the timeouts, the
 transfer engine, the log file, secure storage — nothing applies until
 Save, and a dirty draft asks before it is dropped); `:about` /
 `:license`; and `:clear`, the workspace back to a fresh boot's state
@@ -1329,7 +1329,9 @@ inside for the full key map (`:help` opens the same sheet's *Commands* page; bot
 Automation and pipes: `S3B_TUI_SIZE=WxH` fixes the geometry and
 `S3B_TUI_FRAMES=<path>` writes every rendered frame as JSON lines,
 so scripts can drive the face without a terminal — the same hooks
-the verification battery walks it black-box with.
+the verification battery walks it black-box with — and
+`S3B_TUI_LANG=en` seats one language for one boot (below), so a
+script's frame oracles never ride the machine's locale.
 
 ### Terminals and environments
 
@@ -1365,6 +1367,24 @@ of locale, and Settings → Appearance → Glyphs stores the choice
 (`tuiprefs.json`) and applies it at once — the rail and the listing
 redraw in the chosen set. Colors negotiate `COLORTERM`/`TERM` (truecolor, 256, 16,
 mono) and `NO_COLOR` is honored.
+
+**Language.** The face speaks the GUI's fifteen languages. *Auto*
+follows the locale — `LC_ALL`, then `LC_MESSAGES`, then `LANG` (a
+`C` / `POSIX` value is no preference; on Windows the UI language
+answers when nothing is set; `fi_FI.UTF-8` and `pt-BR` reduce to
+their language) — and Settings → Appearance → Language stores a
+choice (`tuiprefs.json`) that seats the whole face at once on Save,
+the toast that confirms it included. `S3B_TUI_LANG=fi` overrides
+every boot (a code or a locale; a language the face does not ship is
+ignored) — the boot only: a choice saved under a standing override
+still seats the session, and the next boot resolves the override
+first again. Under an override the Language row shows the stored
+choice, not the session's. The strings the two faces share are
+generated from the GUI's own dictionary (so a shared string is the
+GUI's translation, never a copy that drifted) and every string the
+terminal adds is translated into all fifteen; the text the service
+itself writes — an engine's error, the exit guard's reason — is
+English in both faces.
 
 **Mouse.** `S3B_TUI_MOUSE=0` turns SGR mouse tracking off for
 terminals where it steals text selection (everything stays

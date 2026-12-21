@@ -1,5 +1,7 @@
 package tui
 
+import "github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
+
 // ── Clear All ──────────────────────────────────────────────────────────────
 
 // promptClearAll is the desktop's Clear All… (main.js
@@ -13,9 +15,9 @@ package tui
 // work keeps running) and the event log keeps its ring (it is the
 // record of what happened, not workspace state).
 func (b *Browser) promptClearAll() {
-	b.promptConfirm("Clear All",
-		"Reset the workspace to a freshly opened state?\nRunning transfers keep running; saved settings and sources are kept.",
-		true, "Clear", b.clearWorkspace)
+	b.promptConfirm(i18n.T("menu.clearAll"),
+		i18n.T("tui.clear.body"),
+		true, i18n.T("tui.btn.clear"), b.clearWorkspace)
 }
 
 // clearWorkspace is Clear All's verb.
@@ -49,5 +51,5 @@ func (b *Browser) clearWorkspace() {
 	} else {
 		b.reHome()
 	}
-	b.flash("Workspace cleared", true)
+	b.flash(i18n.T("tui.clear.done"), true)
 }

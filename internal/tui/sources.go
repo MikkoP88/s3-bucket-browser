@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/listing"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
@@ -30,29 +31,51 @@ import (
 // connection details until the user types one — the same law as the
 // desktop's.
 
-// sourceTypes is the Type list in the desktop's order and wording.
+// sourceTypes is the Type list in the desktop's order and wording; the
+// Label column carries translation keys (the desktop's editor spells its
+// labels in English only — the terminal face's are translated), resolved
+// by sourceTypeLabels at the moment the editor opens.
 var sourceTypes = []struct{ Type, Label string }{
-	{profile.TypeS3, "Amazon S3 / S3-compatible"},
-	{profile.TypeSFTP, "SFTP"},
-	{profile.TypeSCP, "SCP (SFTP engine)"},
-	{profile.TypeFTP, "FTP"},
-	{profile.TypeFTPS, "FTPS"},
-	{profile.TypeWebDAV, "WebDAV"},
-	{profile.TypeWebDAVS, "WebDAVS (HTTPS)"},
-	{profile.TypeLocal, "Local folder"},
+	{profile.TypeS3, "tui.src.typeS3"},
+	{profile.TypeSFTP, "tui.src.typeSFTP"},
+	{profile.TypeSCP, "tui.src.typeSCP"},
+	{profile.TypeFTP, "tui.src.typeFTP"},
+	{profile.TypeFTPS, "tui.src.typeFTPS"},
+	{profile.TypeWebDAV, "tui.src.typeWebDAV"},
+	{profile.TypeWebDAVS, "tui.src.typeWebDAVS"},
+	{profile.TypeLocal, "tui.src.typeLocal"},
+}
+
+// sourceTypeLabels is the Type choice's labels in the seated language.
+func sourceTypeLabels() []string {
+	labels := make([]string, len(sourceTypes))
+	for i, st := range sourceTypes {
+		labels[i] = i18n.T(st.Label)
+	}
+	return labels
 }
 
 // sourceColors is the desktop's SOURCE_COLORS; the choice row is painted
-// in the color itself, so the list is its own swatch.
+// in the color itself, so the list is its own swatch (the Name column
+// carries translation keys — sourceColorNames resolves them).
 var sourceColors = []struct{ Name, Hex string }{
-	{"blue", "#0b63ce"},
-	{"green", "#1b7f3b"},
-	{"red", "#b3261e"},
-	{"amber", "#9a6700"},
-	{"purple", "#7c3aed"},
-	{"teal", "#0e7490"},
-	{"pink", "#be185d"},
-	{"gray", "#57606a"},
+	{"tui.color.blue", "#0b63ce"},
+	{"tui.color.green", "#1b7f3b"},
+	{"tui.color.red", "#b3261e"},
+	{"tui.color.amber", "#9a6700"},
+	{"tui.color.purple", "#7c3aed"},
+	{"tui.color.teal", "#0e7490"},
+	{"tui.color.pink", "#be185d"},
+	{"tui.color.gray", "#57606a"},
+}
+
+// sourceColorNames is the accent choice's names in the seated language.
+func sourceColorNames() []string {
+	names := make([]string, len(sourceColors))
+	for i, c := range sourceColors {
+		names[i] = i18n.T(c.Name)
+	}
+	return names
 }
 
 func hexRGB(hex string) Color {
@@ -121,30 +144,26 @@ func (ed *sourceEdit) PasteTarget() *TextInput { return ed.form.PasteTarget() }
 func (b *Browser) editSource(src profile.Source, exists bool) {
 	ed := &sourceEdit{b: b, stored: src}
 	f := NewForm()
-	f.LabelW = 23
+	f.LabelW = 0 // the page's longest label whole, whatever the language
 	f.HintW = 82 // the editor's nominal inner width: a hint wraps, never cut
 	ed.form = f
 
-	ed.fName = f.Text("Name", src.Name)
-	labels := make([]string, len(sourceTypes))
-	for i, st := range sourceTypes {
-		labels[i] = st.Label
-	}
-	ed.fType = f.Choice("Type", labels, typeIndex(src.Type))
+	ed.fName = f.Text(i18n.T("name"), src.Name)
+	ed.fType = f.Choice(i18n.T("tui.src.type"), sourceTypeLabels(), typeIndex(src.Type))
 
 	s3 := src.S3
-	ed.fBucket = f.Combo("Bucket", src.Bucket, nil)
-	ed.fBucket.Input.Placeholder = "the bucket this source opens (required)"
-	ed.fBucket.Hint = string(glDown) + " lists the buckets the connection can see (connects with the values below)"
-	ed.fEndpoint = f.Text("Endpoint URL", "")
-	ed.fEndpoint.Input.Placeholder = "https://s3.amazonaws.com (empty = AWS)"
-	ed.fRegion = f.Text("Region", "")
+	ed.fBucket = f.Combo(i18n.T("tui.src.bucket"), src.Bucket, nil)
+	ed.fBucket.Input.Placeholder = i18n.T("tui.src.bucketPh")
+	ed.fBucket.Hint = i18n.T("tui.src.bucketHint", "down", string(glDown))
+	ed.fEndpoint = f.Text(i18n.T("tui.src.endpoint"), "")
+	ed.fEndpoint.Input.Placeholder = i18n.T("tui.src.endpointPh")
+	ed.fRegion = f.Text(i18n.T("tui.src.region"), "")
 	ed.fRegion.Input.Placeholder = "us-east-1"
-	ed.fAccess = f.Text("Access key ID", "")
-	ed.fSecret = f.Secret("Secret access key", "", "secret access key")
-	ed.fToken = f.Secret("Session token", "", "optional (temporary credentials)")
-	ed.fPathStyle = f.Toggle("Path-style addressing", false)
-	ed.fInsecure = f.Toggle("Skip TLS verify", false)
+	ed.fAccess = f.Text(i18n.T("tui.src.accessKey"), "")
+	ed.fSecret = f.Secret(i18n.T("tui.src.secretKey"), "", i18n.T("tui.src.secretPh"))
+	ed.fToken = f.Secret(i18n.T("tui.src.token"), "", i18n.T("tui.src.tokenPh"))
+	ed.fPathStyle = f.Toggle(i18n.T("tui.src.pathStyle"), false)
+	ed.fInsecure = f.Toggle(i18n.T("tui.src.skipTLS"), false)
 	if s3 != nil {
 		ed.fEndpoint.SetValue(s3.Endpoint)
 		ed.fRegion.SetValue(s3.Region)
@@ -158,32 +177,28 @@ func (b *Browser) editSource(src profile.Source, exists bool) {
 		ed.fPathStyle.On, ed.fInsecure.On = s3.PathStyle, s3.Insecure
 	}
 
-	ed.fHost = f.Text("Host", src.Host)
+	ed.fHost = f.Text(i18n.T("tui.src.host"), src.Host)
 	ed.fHost.Input.Placeholder = "server.example.com"
-	ed.fPort = f.Text("Port", "")
+	ed.fPort = f.Text(i18n.T("tui.src.port"), "")
 	if src.Port != 0 {
 		ed.fPort.SetValue(strconv.Itoa(src.Port))
 	}
-	ed.fPort.Input.Placeholder = "type default"
-	ed.fUser = f.Text("Username", src.Username)
-	ed.fPass = f.Secret("Password", "", "password")
+	ed.fPort.Input.Placeholder = i18n.T("tui.src.portPh")
+	ed.fUser = f.Text(i18n.T("tui.src.username"), src.Username)
+	ed.fPass = f.Secret(i18n.T("tui.label.password"), "", i18n.T("tui.label.passwordPh"))
 	if src.Password != "" {
 		ed.fPass.Input.Placeholder = asciiSafe(src.Password)
 	}
-	ed.fRoot = f.Combo("Start directory", src.Root, nil)
-	ed.fRoot.Input.Placeholder = "starting directory (optional)"
-	ed.fRoot.Hint = string(glDown) + " lists the folders under the typed path; .. walks up"
+	ed.fRoot = f.Combo(i18n.T("tui.src.startDir"), src.Root, nil)
+	ed.fRoot.Input.Placeholder = i18n.T("tui.src.startDirPh")
+	ed.fRoot.Hint = i18n.T("tui.src.foldersHint", "down", string(glDown))
 
-	ed.fLocal = f.Combo("Folder", src.LocalRoot, nil)
-	ed.fLocal.Input.Placeholder = `C:\data or /home/user/data`
-	ed.fLocal.Hint = string(glDown) + " lists the folders under the typed path; .. walks up"
-	ed.fRO = f.Toggle("Read-only", src.ReadOnly)
+	ed.fLocal = f.Combo(i18n.T("type.folder"), src.LocalRoot, nil)
+	ed.fLocal.Input.Placeholder = i18n.T("tui.src.localPh")
+	ed.fLocal.Hint = i18n.T("tui.src.foldersHint", "down", string(glDown))
+	ed.fRO = f.Toggle(i18n.T("tui.src.readOnly"), src.ReadOnly)
 
-	colors := make([]string, len(sourceColors))
-	for i, c := range sourceColors {
-		colors[i] = c.Name
-	}
-	ed.fColor = f.Choice("Accent color", colors, colorIndex(src.Color))
+	ed.fColor = f.Choice(i18n.T("tui.src.accentColor"), sourceColorNames(), colorIndex(src.Color))
 	ed.fColor.ValueStyle = func(fd *Field) Style {
 		if fd.Choice >= 0 && fd.Choice < len(sourceColors) {
 			return Style{Fg: hexRGB(sourceColors[fd.Choice].Hex)}
@@ -211,14 +226,15 @@ func (b *Browser) editSource(src profile.Source, exists bool) {
 	ed.fLocal.OnOpen = func(fd *Field) { ed.listFolders(fd, true) }
 	ed.fLocal.OnPick = func(fd *Field, name string) { fd.SetValue(localChild(fd.Value(), name)) }
 
-	title := "Add data source"
+	title := i18n.T("addSource")
 	if exists {
-		title = "Edit source " + glDash + " " + src.Name
+		title = i18n.T("tui.src.editTitle", "name", src.Name)
 	}
 	dlg := &Dialog{
-		Title: title,
-		Width: 84,
-		Data:  ed,
+		Title:   title,
+		Width:   84,
+		Data:    ed,
+		Measure: ed.measure,
 		ContentMouse: func(m MouseEvent) bool {
 			return f.HandleMouse(m)
 		},
@@ -245,15 +261,15 @@ func (b *Browser) editSource(src profile.Source, exists bool) {
 		ed.fName.SetValue(ed.suggestName())
 	}
 
-	buttons := []DialogButton{{Label: "Cancel", Action: func() { b.app.PopModal() }}}
+	buttons := []DialogButton{{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }}}
 	if exists && src.Type == profile.TypeS3 && src.Bucket == "" {
 		// a legacy account-wide source has one better move than editing:
 		// the one-time migration to one source per bucket
-		buttons = append(buttons, DialogButton{Label: "Split per bucket", Action: ed.split})
+		buttons = append(buttons, DialogButton{Label: i18n.T("tui.src.splitPerBucket"), Action: ed.split})
 	}
 	buttons = append(buttons,
-		DialogButton{Label: "Test", Action: ed.test},
-		DialogButton{Label: "Save", Action: ed.save},
+		DialogButton{Label: i18n.T("tui.src.test"), Action: ed.test},
+		DialogButton{Label: i18n.T("settings.save"), Action: ed.save},
 	)
 	dlg.Buttons = buttons
 	f.Attach(dlg)
@@ -268,10 +284,19 @@ func (b *Browser) addSource() {
 // editSeated opens the editor on the seated source (the rail's e).
 func (b *Browser) editSeated() {
 	if !b.seated() {
-		b.flash("no source selected", false)
+		b.flash(i18n.T("tui.err.noSource"), false)
 		return
 	}
 	b.editSource(b.sources[b.sel], true)
+}
+
+// measure is the editor's box for a screen: the nominal 84 or what the
+// screen gives, the hints wrapped to that width — the rows this screen
+// draws are the rows reserved.
+func (ed *sourceEdit) measure(availW, availH int) (int, int) {
+	w := min(84, max(availW-4, 20))
+	ed.form.fitHints(w - 2)
+	return 84, ed.form.Rows() + 6
 }
 
 // rebuild seats the type's own fields between Name/Type and the accent
@@ -442,7 +467,7 @@ func (ed *sourceEdit) listBuckets(fd *Field) {
 		return // the list is already there; ShowDrop follows OnOpen
 	}
 	ed.busy = true
-	ed.setStatus("Listing buckets"+glyphEllipsis, false, true)
+	ed.setStatus(i18n.T("tui.progress.listingBuckets"), false, true)
 	draft := profile.Source{ID: ed.stored.ID, Name: ed.name(), Type: profile.TypeS3, S3: ed.s3Dial(ed.name())}
 	goValue(ed.b.app, func() (api.TestResult, error) {
 		return ed.b.svc.TestS3Draft(draft), nil
@@ -453,11 +478,11 @@ func (ed *sourceEdit) listBuckets(fd *Field) {
 		}
 		switch {
 		case res.OK && len(res.Buckets) > 0:
-			ed.setStatus(fmt.Sprintf("%d bucket(s) visible", len(res.Buckets)), true, false)
+			ed.setStatus(i18n.N("tui.src.bucketsVisible", len(res.Buckets)), true, false)
 			fd.Choices = res.Buckets
 			ed.form.ShowDrop(fd)
 		case res.OK:
-			ed.setStatus(res.Message+" (no buckets visible)", true, false)
+			ed.setStatus(res.Message+i18n.T("tui.src.noBucketsSuffix"), true, false)
 		default:
 			ed.setStatus(res.Message, false, false)
 		}
@@ -499,7 +524,7 @@ func (ed *sourceEdit) listFolders(fd *Field, local bool) {
 		if base == "" {
 			home, err := os.UserHomeDir()
 			if err != nil {
-				ed.setStatus(err.Error(), false, false)
+				ed.setStatus(faceText(err), false, false)
 				return
 			}
 			base = home
@@ -513,7 +538,7 @@ func (ed *sourceEdit) listFolders(fd *Field, local bool) {
 	}
 	ed.busy = true
 	fd.Choices = nil // the typed path decides the list: nothing stale shows while the dial runs
-	ed.setStatus("Listing folders"+glyphEllipsis, false, true)
+	ed.setStatus(i18n.T("tui.progress.listingFolders"), false, true)
 	goValue(ed.b.app, func() ([]listing.Entry, error) {
 		return ed.b.svc.RemoteListDraft(draft, "/")
 	}, func(entries []listing.Entry, err error) {
@@ -522,7 +547,7 @@ func (ed *sourceEdit) listFolders(fd *Field, local bool) {
 			return
 		}
 		if err != nil {
-			ed.setStatus(err.Error(), false, false)
+			ed.setStatus(faceText(err), false, false)
 			return
 		}
 		names := []string{upDir}
@@ -532,7 +557,7 @@ func (ed *sourceEdit) listFolders(fd *Field, local bool) {
 			}
 		}
 		sort.Strings(names[1:])
-		ed.setStatus(fmt.Sprintf("%d folder(s) under %s", len(names)-1, base), true, false)
+		ed.setStatus(i18n.N("tui.src.foldersUnder", len(names)-1, "path", base), true, false)
 		fd.Choices = names
 		ed.form.ShowDrop(fd)
 	})
@@ -547,7 +572,7 @@ func (ed *sourceEdit) test() {
 		return
 	}
 	ed.busy = true
-	ed.setStatus("Testing"+glyphEllipsis, false, true)
+	ed.setStatus(i18n.T("tui.progress.testing"), false, true)
 	if ed.typeOf() == profile.TypeS3 {
 		draft := profile.Source{ID: ed.stored.ID, Name: ed.name(), Type: profile.TypeS3, Bucket: trim(ed.fBucket), S3: ed.s3Dial(ed.name())}
 		goValue(ed.b.app, func() (api.TestResult, error) {
@@ -574,10 +599,10 @@ func (ed *sourceEdit) test() {
 			return
 		}
 		if err != nil {
-			ed.setStatus(err.Error(), false, false)
+			ed.setStatus(faceText(err), false, false)
 			return
 		}
-		ed.setStatus(fmt.Sprintf("connected %s %d entries at the source root", glDash, n), true, false)
+		ed.setStatus(i18n.T("tui.src.connectedRoot", "n", n), true, false)
 	})
 }
 
@@ -594,7 +619,7 @@ func (ed *sourceEdit) save() {
 	switch t {
 	case profile.TypeS3:
 		if trim(ed.fBucket) == "" {
-			ed.setStatus("Bucket is required "+glDash+" an S3 data source is one bucket", false, false)
+			ed.setStatus(i18n.T("tui.src.bucketRequired"), false, false)
 			ed.form.Focus(ed.fBucket)
 			return
 		}
@@ -609,7 +634,7 @@ func (ed *sourceEdit) save() {
 		src.ReadOnly = ed.fRO.On
 	}
 	ed.busy = true
-	ed.setStatus("Saving"+glyphEllipsis, false, true)
+	ed.setStatus(i18n.T("tui.progress.saving"), false, true)
 	goValue(ed.b.app, func() (struct{}, error) {
 		return struct{}{}, ed.b.svc.SaveSource(src)
 	}, func(_ struct{}, err error) {
@@ -618,7 +643,7 @@ func (ed *sourceEdit) save() {
 			return
 		}
 		if err != nil {
-			ed.setStatus(err.Error(), false, false)
+			ed.setStatus(faceText(err), false, false)
 			return
 		}
 		ed.b.app.PopModal()
@@ -637,7 +662,7 @@ func (ed *sourceEdit) split() {
 		id = ed.stored.Name
 	}
 	ed.busy = true
-	ed.setStatus("Splitting"+glyphEllipsis, false, true)
+	ed.setStatus(i18n.T("tui.progress.splitting"), false, true)
 	goValue(ed.b.app, func() (api.SplitResult, error) {
 		return ed.b.svc.SplitAccountSource(id)
 	}, func(res api.SplitResult, err error) {
@@ -646,7 +671,7 @@ func (ed *sourceEdit) split() {
 			return
 		}
 		if err != nil {
-			ed.setStatus(err.Error(), false, false)
+			ed.setStatus(faceText(err), false, false)
 			return
 		}
 		ed.b.app.PopModal()
@@ -670,7 +695,7 @@ func (b *Browser) homeSource(name string) {
 
 func (b *Browser) sourceSaved(name string) {
 	b.homeSource(name)
-	b.flash(string(glCheck)+" Source saved", true)
+	b.flash(string(glCheck)+" "+i18n.T("tui.src.saved"), true)
 }
 
 func (b *Browser) sourceSplit(res api.SplitResult) {
@@ -680,7 +705,7 @@ func (b *Browser) sourceSplit(res api.SplitResult) {
 	}
 	b.homeSource(home)
 	n := len(res.Created) + len(res.Matched)
-	b.flash(fmt.Sprintf("%s Split %s into %d data sources", string(glCheck), res.Source, n), true)
+	b.flash(string(glCheck)+" "+i18n.T("sourceSplit", "src", res.Source, "n", n), true)
 }
 
 // ── remove source ─────────────────────────────────────────────────────────
@@ -691,20 +716,20 @@ func (b *Browser) sourceSplit(res api.SplitResult) {
 // the view with it.
 func (b *Browser) promptRemoveSource() {
 	if !b.seated() {
-		b.flash("no source selected", false)
+		b.flash(i18n.T("tui.err.noSource"), false)
 		return
 	}
 	src := b.sources[b.sel]
 	wasView := true
 	svc := b.svc
-	b.promptConfirm("Remove source "+src.Name+"?",
-		"The connection is removed from the workspace.\nStored credentials will be deleted.",
-		true, "Remove", func() {
+	b.promptConfirm(i18n.T("tui.src.removeTitle", "name", src.Name),
+		i18n.T("tui.src.removeBody"),
+		true, i18n.T("tui.src.remove"), func() {
 			goValue(b.app, func() (struct{}, error) {
 				return struct{}{}, svc.RemoveSource(src.ID)
 			}, func(_ struct{}, err error) {
 				if err != nil {
-					b.flash("Remove failed: "+err.Error(), false)
+					b.flash(i18n.T("tui.src.removeFailed", "err", err.Error()), false)
 					return
 				}
 				b.refreshSources()
@@ -727,7 +752,7 @@ func (b *Browser) reHome() {
 		b.src.Sel = 0
 		// An empty rail explains itself (the boot's own hint): nothing on
 		// screen names the removed source any more.
-		b.flash("No sources yet "+glDash+" a adds one "+glSep+" :import-legacy seats the profiles.json sources", false)
+		b.flash(i18n.T("tui.hint.noSourcesRail"), false)
 		return
 	}
 	b.dial(min(b.sel, len(b.sources)-1))
@@ -754,7 +779,7 @@ func (b *Browser) promptNewBucket(fromName string) {
 		}
 	}
 	if len(conns) == 0 {
-		b.flash(string(glCross)+" Add an S3 data source first", false)
+		b.flash(string(glCross)+" "+i18n.T("tui.src.newBucketNeedsS3"), false)
 		return
 	}
 	def := 0
@@ -766,15 +791,14 @@ func (b *Browser) promptNewBucket(fromName string) {
 	}
 	labels := make([]string, len(conns))
 	for i, src := range conns {
-		labels[i] = "S3 " + glSep + " " + src.Name
+		labels[i] = "S3 " + string(glSep) + " " + src.Name
 	}
 	ask := &bucketAsk{conn: conns}
 	f := NewForm()
-	f.LabelW = 14
 	ask.form = f
-	f.Choice("Connection", labels, def)
-	name := f.Text("Bucket name", "")
-	name.Input.Placeholder = "globally unique, DNS-safe"
+	f.Choice(i18n.T("tui.src.connection"), labels, def)
+	name := f.Text(i18n.T("tui.src.bucketName"), "")
+	name.Input.Placeholder = i18n.T("tui.src.bucketNamePh")
 	create := func() {
 		askI := f.Fields[0].Choice
 		nm := strings.TrimSpace(name.Value())
@@ -783,7 +807,7 @@ func (b *Browser) promptNewBucket(fromName string) {
 			return
 		}
 		conn := conns[askI]
-		if b.refuseReadOnlyFor(conn, "create bucket") {
+		if b.refuseReadOnlyFor(conn, i18n.T("tui.verb.createBucket")) {
 			return // the dialog stays: another connection is one Left away
 		}
 		b.app.PopModal()
@@ -794,15 +818,15 @@ func (b *Browser) promptNewBucket(fromName string) {
 			return b.svc.CreateBucketSource(conn.ID, nm)
 		}, func(created api.SplitCreated, err error) {
 			if err != nil {
-				b.flash(string(glCross)+" Create bucket failed: "+err.Error(), false)
+				b.flash(string(glCross)+" "+i18n.T("tui.src.createFailed", "err", err.Error()), false)
 				return
 			}
 			b.homeSource(created.Name)
-			b.flash(fmt.Sprintf("%s Bucket %s created", string(glCheck), created.Name), true)
+			b.flash(string(glCheck)+" "+i18n.T("tui.src.bucketCreated", "name", created.Name), true)
 		})
 	}
 	dlg := &Dialog{
-		Title:        "New bucket",
+		Title:        i18n.T("tui.src.newBucket"),
 		Width:        64,
 		Height:       11,
 		Data:         ask,
@@ -813,20 +837,21 @@ func (b *Browser) promptNewBucket(fromName string) {
 		},
 		OnCancel: func() { b.app.PopModal() },
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: func() { b.app.PopModal() }},
-			{Label: "Create", Action: create},
+			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
+			{Label: i18n.T("tui.btn.create"), Action: create},
 		},
 	}
 	f.Attach(dlg)
 	b.app.PushModal(dlg)
 }
 
-// refuseReadOnlyFor is refuseReadOnly for a source that is not the seat.
+// refuseReadOnlyFor is refuseReadOnly for a source that is not the seat
+// (verb: the verb's word in the seated language).
 func (b *Browser) refuseReadOnlyFor(src profile.Source, verb string) bool {
 	if !src.ReadOnly {
 		return false
 	}
-	b.flash(string(glCross)+" "+src.Name+" is read-only "+glDash+" "+verb+" refused", false)
+	b.flash(string(glCross)+" "+i18n.T("tui.ro.refused", "name", src.Name, "verb", verb), false)
 	return true
 }
 
@@ -844,32 +869,32 @@ func (b *Browser) openSourceMenu(mx, my int) {
 	if mx < 0 || my < 0 {
 		mx, my = b.src.x+b.src.w/3, b.src.y+2+b.src.Sel-b.src.Off+1
 	}
-	open := "Open root"
+	open := i18n.T("tui.src.openRoot")
 	if src.Type == profile.TypeS3 {
-		open = "Open buckets"
+		open = i18n.T("tui.src.openBuckets")
 		if src.Bucket != "" {
-			open = "Open"
+			open = i18n.T("dirv.openDir")
 		}
 	}
 	seated := b.seated() && b.sel == i
 	items := []menuAction{
 		{MenuItem{Label: open, Accelerator: accelerator("open")}, func() { b.dial(i) }},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Refresh", Accelerator: accelerator("refresh")}, func() { b.dialIfSeated(i, b.reload) }},
-		{MenuItem{Label: "Reconnect", Accelerator: accelerator("source-reconnect")}, func() { b.reconnect(i) }},
-		{MenuItem{Label: "Test connection" + glyphEllipsis, Accelerator: accelerator("source-test")}, func() { b.testSource(i) }},
+		{MenuItem{Label: i18n.T("menu.refresh"), Accelerator: accelerator("refresh")}, func() { b.dialIfSeated(i, b.reload) }},
+		{MenuItem{Label: i18n.T("reconnect"), Accelerator: accelerator("source-reconnect")}, func() { b.reconnect(i) }},
+		{MenuItem{Label: i18n.T("tui.src.testConnection") + glyphEllipsis, Accelerator: accelerator("source-test")}, func() { b.testSource(i) }},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Edit source" + glyphEllipsis, Accelerator: accelerator("source-edit")}, func() { b.editSource(src, true) }},
-		{MenuItem{Label: "Remove source" + glyphEllipsis, Accelerator: accelerator("source-remove"), Danger: true}, func() {
+		{MenuItem{Label: i18n.T("tui.src.edit") + glyphEllipsis, Accelerator: accelerator("source-edit")}, func() { b.editSource(src, true) }},
+		{MenuItem{Label: i18n.T("tui.src.removeSource") + glyphEllipsis, Accelerator: accelerator("source-remove"), Danger: true}, func() {
 			b.sel, b.src.Sel = i, i // the verb acts on the menu's row
 			b.promptRemoveSource()
 		}},
 	}
 	if src.Type == profile.TypeS3 && src.Bucket == "" && !src.ReadOnly {
-		items = append(items, menuAction{MenuItem{Label: "New bucket on this connection" + glyphEllipsis, Accelerator: accelerator("source-new-bucket")}, func() { b.promptNewBucket(src.Name) }})
+		items = append(items, menuAction{MenuItem{Label: i18n.T("tui.src.newBucketHere") + glyphEllipsis, Accelerator: accelerator("source-new-bucket")}, func() { b.promptNewBucket(src.Name) }})
 	}
 	items = append(items, menuAction{MenuItem{Separator: true}, nil},
-		menuAction{MenuItem{Label: "Add data source" + glyphEllipsis, Accelerator: accelerator("source-add")}, b.addSource})
+		menuAction{MenuItem{Label: i18n.T("addSource") + glyphEllipsis, Accelerator: accelerator("source-add")}, b.addSource})
 	_ = seated
 	b.openMenu(items, mx, my)
 }
@@ -918,10 +943,10 @@ func (b *Browser) testSource(i int) {
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 			return
 		}
-		b.flash(string(glCheck)+" "+name+" reachable", true)
+		b.flash(string(glCheck)+" "+i18n.T("tui.src.reachable", "name", name), true)
 	})
 }
 
@@ -958,10 +983,10 @@ func (b *Browser) reconnect(i int) {
 			return
 		}
 		if !res.OK {
-			b.flash(fmt.Sprintf("%s Could not reconnect to %s", string(glCross), name), false)
+			b.flash(string(glCross)+" "+i18n.T("reconnectFailed", "src", name), false)
 			return
 		}
-		b.flash(fmt.Sprintf("%s Reconnected %s", string(glCheck), name), true)
+		b.flash(string(glCheck)+" "+i18n.T("reconnected", "src", name), true)
 		if seated {
 			b.reload()
 		}
@@ -987,12 +1012,12 @@ func fileURL(native string) string {
 // URL — every road lands on the one clipboard seam (OSC 52 + the buffer).
 func (b *Browser) copyUrls() {
 	if !b.seated() {
-		b.flash("no source selected", false)
+		b.flash(i18n.T("tui.err.noSource"), false)
 		return
 	}
 	ents := b.selectedEntries()
 	if len(ents) == 0 {
-		b.flash("nothing selected", false)
+		b.flash(i18n.T("tui.err.nothingSelected"), false)
 		return
 	}
 	src := b.sources[b.sel]
@@ -1021,7 +1046,7 @@ func (b *Browser) copyUrls() {
 		}
 	}, func(urls []string, err error) {
 		if err != nil {
-			b.flash(string(glCross)+" Copy failed: "+err.Error(), false)
+			b.flash(string(glCross)+" "+i18n.T("tui.copy.failed", "err", err.Error()), false)
 			return
 		}
 		text := strings.Join(urls, "\n")
@@ -1029,10 +1054,10 @@ func (b *Browser) copyUrls() {
 			return struct{}{}, b.svc.ClipboardSetText(text)
 		}, func(_ struct{}, err error) {
 			if err != nil {
-				b.flash(string(glCross)+" Copy failed: "+err.Error(), false)
+				b.flash(string(glCross)+" "+i18n.T("tui.copy.failed", "err", err.Error()), false)
 				return
 			}
-			b.flash(fmt.Sprintf("%s Copied %d URL%s", string(glCheck), len(urls), plural(len(urls))), true)
+			b.flash(string(glCheck)+" "+i18n.N("tui.copy.copiedUrls", len(urls)), true)
 		})
 	})
 }

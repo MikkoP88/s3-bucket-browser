@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/appsettings"
 )
@@ -20,51 +21,60 @@ import (
 // to the draft model: enabling secure storage is an operation with
 // on-disk consequences and round-trips the service the moment it is
 // flipped. The engine tuning and the log-file preference are the
-// service's own stores (appsettings.json, logsettings.json); the conflict
-// preset and the glyph set are the terminal face's (tuiprefs.json).
+// service's own stores (appsettings.json, logsettings.json); the
+// language, the conflict preset and the glyph set are the terminal
+// face's (tuiprefs.json).
 
-// tuneStep is one entry of an engine-tuning choice: 0 = the default or
-// auto (label "" — the caller's auto text stands in).
-type tuneStep struct {
-	v     int
-	label string
-}
-
-// The desktop's TUNE_STEPS (frontend/js/settings.js), in its order.
+// The desktop's TUNE_STEPS (frontend/js/settings.js), in its order: 0 is
+// the default or auto entry (the caller's auto word stands in); every
+// other entry's label is its value in the seated language (msLabel,
+// partLabel, plainLabel).
 var (
-	stepListing = []tuneStep{{0, ""}, {10_000, "10 s"}, {30_000, "30 s"}, {60_000, "1 min"}, {120_000, "2 min"}, {300_000, "5 min"}}
-	stepCompare = []tuneStep{{0, ""}, {60_000, "1 min"}, {300_000, "5 min"}, {900_000, "15 min"}, {1_800_000, "30 min"}}
-	stepRetries = []tuneStep{{0, ""}, {1, "1"}, {2, "2"}, {3, "3"}, {5, "5"}, {8, "8"}}
-	stepPart    = []tuneStep{{0, ""}, {5, "5 MiB"}, {8, "8 MiB"}, {16, "16 MiB"}, {32, "32 MiB"}, {64, "64 MiB"}}
-	stepConc    = []tuneStep{{0, ""}, {1, "1"}, {2, "2"}, {4, "4"}, {5, "5"}, {8, "8"}, {16, "16"}}
-	stepStall   = []tuneStep{{0, ""}, {5_000, "5 s"}, {10_000, "10 s"}, {30_000, "30 s"}, {60_000, "1 min"}}
+	stepListing = []int{0, 10_000, 30_000, 60_000, 120_000, 300_000}
+	stepCompare = []int{0, 60_000, 300_000, 900_000, 1_800_000}
+	stepRetries = []int{0, 1, 2, 3, 5, 8}
+	stepPart    = []int{0, 5, 8, 16, 32, 64}
+	stepConc    = []int{0, 1, 2, 4, 5, 8, 16}
+	stepStall   = []int{0, 5_000, 10_000, 30_000, 60_000}
 )
 
-// msLabel renders an off-step millisecond value ('45 s', '90 min') — a
-// hand-edited appsettings.json can land between the curated steps, and the
-// choice must still show the real stored value.
+// msLabel renders a millisecond value ('45 s', '90 min') — a hand-edited
+// appsettings.json can land between the curated steps, and the choice
+// must still show the real stored value.
 func msLabel(ms int) string {
 	if ms%60_000 == 0 {
-		return fmt.Sprintf("%d min", ms/60_000)
+		return i18n.T("tui.unit.minutes", "n", ms/60_000)
 	}
-	return fmt.Sprintf("%d s", (ms+500)/1000)
+	return i18n.T("tui.unit.seconds", "n", (ms+500)/1000)
 }
 
 func plainLabel(v int) string { return fmt.Sprint(v) }
 
-func partLabel(v int) string { return fmt.Sprintf("%d MiB", v) }
+func partLabel(v int) string { return i18n.T("tui.unit.mib", "n", v) }
 
 // logModes are the save-logs-to-file choices in their order; the index
-// is the field's Choice. The labels are built per page — the ellipsis is
-// the glyph set's own, which a saved preference or the locale may swap.
+// is the field's Choice. The labels are built per page — the desktop's
+// own words, their punctuation riding the glyph set and the language.
 var logModes = []string{api.LogModeOff, api.LogModeDefault, api.LogModeCustom}
 
 func logModeLabels() []string {
-	return []string{"Off", "App settings folder", "Choose folder" + glyphEllipsis}
+	return []string{i18n.T("settings.logOff"), i18n.T("settings.logDefault"), i18n.T("settings.logCustom")}
 }
 
 // logLevels are the three file-log levels in their order.
 var logLevels = []string{api.LogInfo, api.LogWarn, api.LogError}
+
+// langChoices are the Language row's choices: Auto, then every language
+// the face ships under its native name (the desktop's own list and
+// order), with the code each stands for.
+func langChoices() (labels, codes []string) {
+	labels, codes = []string{i18n.T("tui.settings.langAuto")}, []string{""}
+	for _, l := range i18n.Langs() {
+		labels = append(labels, l.Name)
+		codes = append(codes, l.Code)
+	}
+	return labels, codes
+}
 
 // settingsSnap is the Settings state: the stored truth the dialog opened
 // against, and the draft Save would apply (one shape, compared field by
@@ -97,7 +107,8 @@ type settingsLoad struct {
 // settingsDlg is the Settings dialog's payload: the chassis, the current
 // page's form, the field→draft-key map the fold reads, the stored truth
 // (base), the draft (folded from the page's fields whenever the dialog
-// leaves a page, draws its marker or saves), the live security status.
+// leaves a page, draws its marker or saves), the live security status,
+// and the language codes the Language row's choices stand for.
 type settingsDlg struct {
 	owner   *Browser
 	pages   []settingsPage
@@ -105,7 +116,8 @@ type settingsDlg struct {
 	dlg     *Dialog
 	form    *Form
 	keys    map[*Field]string
-	steps   map[*Field][]tuneStep
+	steps   map[*Field][]int
+	langs   []string
 	base    settingsSnap
 	draft   settingsSnap
 	logOpts api.LogSettings
@@ -128,7 +140,7 @@ func (b *Browser) promptSettings() {
 		return settingsLoad{tun: svc.GetTuning(), log: svc.GetLogSettings(), sec: svc.GetSecureStorage(), prefs: prefs}, nil
 	}, func(ld settingsLoad, err error) {
 		if err != nil {
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 			return
 		}
 		b.openSettings(ld)
@@ -137,10 +149,12 @@ func (b *Browser) promptSettings() {
 
 // openSettings seats the dialog over the snapshot the service answered.
 func (b *Browser) openSettings(ld settingsLoad) {
+	_, codes := langChoices()
 	st := &settingsDlg{
 		owner:   b,
 		keys:    map[*Field]string{},
-		steps:   map[*Field][]tuneStep{},
+		steps:   map[*Field][]int{},
+		langs:   codes,
 		logOpts: ld.log,
 		sec:     ld.sec,
 	}
@@ -151,25 +165,25 @@ func (b *Browser) openSettings(ld settingsLoad) {
 	}
 	st.draft = st.base
 	st.form = NewForm()
-	st.form.LabelW = 29 // the desktop's longest label whole: "Secure storage (data at rest)"
-	st.form.HintW = 84  // the sheet's nominal inner width (86 - the frame): a hint wraps, never cut
+	st.form.LabelW = 0 // the page's longest label whole, whatever the language
+	st.form.HintW = 84 // the sheet's nominal inner width (86 - the frame): a hint wraps, never cut
 	st.pages = []settingsPage{
-		{label: "Appearance", build: (*settingsDlg).pageAppearance},
-		{label: "File transfers", build: (*settingsDlg).pageTransfers},
-		{label: "Network", build: (*settingsDlg).pageNetwork},
-		{label: "Transfer engine", build: (*settingsDlg).pageEngine},
-		{label: "Logging", build: (*settingsDlg).pageLogging},
-		{label: "Security", build: (*settingsDlg).pageSecurity},
+		{label: i18n.T("settings.appearance"), build: (*settingsDlg).pageAppearance},
+		{label: i18n.T("settings.transfers"), build: (*settingsDlg).pageTransfers},
+		{label: i18n.T("settings.network"), build: (*settingsDlg).pageNetwork},
+		{label: i18n.T("settings.engineSection"), build: (*settingsDlg).pageEngine},
+		{label: i18n.T("settings.logging"), build: (*settingsDlg).pageLogging},
+		{label: i18n.T("settings.secSection"), build: (*settingsDlg).pageSecurity},
 	}
-	dlg := &Dialog{Title: "Settings", Width: 86, Data: st}
+	dlg := &Dialog{Title: i18n.T("settings.title"), Width: 86, Data: st, Measure: st.measure}
 	st.dlg = dlg
 	dlg.OnCancel = st.close
 	dlg.Content = st.draw
 	dlg.ContentMouse = st.mouse
 	dlg.Buttons = []DialogButton{
-		{Label: "Reset to defaults", Action: st.reset},
-		{Label: "Cancel", Action: st.close},
-		{Label: "Save", Action: st.save},
+		{Label: i18n.T("settings.resetDefaults"), Action: st.reset},
+		{Label: i18n.T("dlg.cancel"), Action: st.close},
+		{Label: i18n.T("settings.save"), Action: st.save},
 	}
 	st.form.Attach(dlg)
 	inner := dlg.OnKey
@@ -218,6 +232,38 @@ func (st *settingsDlg) pageKey(k KeyEvent) bool {
 	return true
 }
 
+// tabCell is one tab's place on the strip.
+type tabCell struct {
+	page, x, row, w int
+}
+
+// tabCells lays the tab strip out over the inner width: every tab whole,
+// in order, on as many rows as the language and the width need (the strip
+// wraps like a sentence — a tab is never cut, a page never unnamed).
+func (st *settingsDlg) tabCells(w int) ([]tabCell, int) {
+	var cells []tabCell
+	tx, row := 0, 0
+	for i, p := range st.pages {
+		tw := StringWidth(" " + p.label + " ")
+		if tx > 0 && tx+tw > w {
+			tx, row = 0, row+1
+		}
+		cells = append(cells, tabCell{page: i, x: tx, row: row, w: tw})
+		tx += tw + 1
+	}
+	return cells, row + 1
+}
+
+// measure is the sheet's box for a screen: the nominal 86 or what the
+// screen gives, the hints wrapped to that width, the tab strip's rows
+// added to the page's — the rows this screen draws are the rows reserved.
+func (st *settingsDlg) measure(availW, availH int) (int, int) {
+	w := min(86, max(availW-4, 20))
+	st.form.fitHints(w - 2)
+	_, trows := st.tabCells(w - 2)
+	return 86, st.rows() + 7 + (trows - 1)
+}
+
 // draw paints the tab strip, the page, and the status line (the unsaved
 // marker, or the message a flip or a refused toggle left).
 func (st *settingsDlg) draw(s *Screen, x, y, w, h int) {
@@ -225,17 +271,16 @@ func (st *settingsDlg) draw(s *Screen, x, y, w, h int) {
 		return
 	}
 	// The tab strip: the active page bright, the rest dim.
-	tx := x
-	for i, p := range st.pages {
-		if i == st.page {
-			s.Text(tx, y, " "+p.label+" ", Style{Fg: theme.Accent}.Bold())
+	cells, trows := st.tabCells(w)
+	for _, c := range cells {
+		if c.page == st.page {
+			s.Text(x+c.x, y+c.row, " "+st.pages[c.page].label+" ", Style{Fg: theme.Accent}.Bold())
 		} else {
-			s.Text(tx, y, " "+p.label+" ", stDim())
+			s.Text(x+c.x, y+c.row, " "+st.pages[c.page].label+" ", stDim())
 		}
-		tx += StringWidth(" "+p.label+" ") + 1
 	}
-	s.HLine(x, y+1, w, glHoriz, Style{Fg: theme.Border})
-	st.form.SetRect(x, y+2, w, h-3)
+	s.HLine(x, y+trows, w, glHoriz, Style{Fg: theme.Border})
+	st.form.SetRect(x, y+trows+1, w, h-trows-2)
 	st.form.Draw(s)
 	// The status line: a verdict or the staged note; else the unsaved
 	// marker; else how the pages turn.
@@ -245,9 +290,9 @@ func (st *settingsDlg) draw(s *Screen, x, y, w, h int) {
 	}
 	if msg == "" {
 		if !st.fold().same(st.base) {
-			msg, stl = string(glDot)+" unsaved changes", stWarn()
+			msg, stl = string(glDot)+" "+i18n.T("tui.settings.unsaved"), stWarn()
 		} else {
-			msg, stl = string(glSwap)+" Alt or Ctrl + Left/Right turns the pages", stDim()
+			msg, stl = string(glSwap)+" "+i18n.T("tui.settings.turnHint"), stDim()
 		}
 	}
 	s.Text(x, y+h-1, truncateFits(asciiSafe(msg), w), stl)
@@ -257,16 +302,12 @@ func (st *settingsDlg) draw(s *Screen, x, y, w, h int) {
 func (st *settingsDlg) mouse(m MouseEvent) bool {
 	if m.Type == MousePress {
 		box := Box{BaseWidget: st.dlg.BaseWidget}
-		ix, iy, _, _ := box.Inner()
-		if m.Y == iy {
-			tx := ix
-			for i, p := range st.pages {
-				tw := StringWidth(" "+p.label+" ") + 1
-				if m.X >= tx && m.X < tx+tw-1 {
-					st.show(i)
-					return true
-				}
-				tx += tw
+		ix, iy, iw, _ := box.Inner()
+		cells, _ := st.tabCells(iw)
+		for _, c := range cells {
+			if m.Y == iy+c.row && m.X >= ix+c.x && m.X < ix+c.x+c.w {
+				st.show(c.page)
+				return true
 			}
 		}
 	}
@@ -276,20 +317,27 @@ func (st *settingsDlg) mouse(m MouseEvent) bool {
 // ── pages ─────────────────────────────────────────────────────────────────
 
 func (st *settingsDlg) pageAppearance() []*Field {
-	fd := st.form.Choice("Glyphs", []string{"Auto (locale)", "Unicode", "ASCII (7-bit)"}, 0)
+	labels, _ := langChoices()
+	fdL := st.form.Choice(i18n.T("settings.language"), labels, 0)
+	if i := slices.Index(st.langs, st.draft.prefs.Lang); i >= 0 {
+		fdL.Choice = i
+	}
+	fdL.Hint = i18n.T("tui.settings.langHint")
+	st.keys[fdL] = "lang"
+	fd := st.form.Choice(i18n.T("tui.settings.glyphs"), []string{i18n.T("tui.settings.glyphAuto"), i18n.T("tui.settings.unicode"), i18n.T("tui.settings.ascii7")}, 0)
 	switch st.draft.prefs.Glyphs {
 	case appsettings.TUIGlyphsUTF8:
 		fd.Choice = 1
 	case appsettings.TUIGlyphsASCII:
 		fd.Choice = 2
 	}
-	fd.Hint = "the ASCII set is for 7-bit terminals; under Auto the locale decides (S3B_TUI_ASCII / S3B_TUI_UTF8 override at boot)"
+	fd.Hint = i18n.T("tui.settings.glyphHint")
 	st.keys[fd] = "glyphs"
-	return []*Field{fd}
+	return []*Field{fdL, fd}
 }
 
 func (st *settingsDlg) pageTransfers() []*Field {
-	fd := st.form.Choice("Conflict policy", []string{"Ask before every transfer", "Overwrite", "Skip existing", "Rename (keep both)"}, 0)
+	fd := st.form.Choice(i18n.T("settings.conflict"), []string{i18n.T("settings.ask"), i18n.T("settings.overwrite"), i18n.T("settings.skip"), i18n.T("settings.rename")}, 0)
 	switch st.draft.prefs.ConflictPolicy() {
 	case appsettings.TUIConflictOverwrite:
 		fd.Choice = 1
@@ -298,49 +346,49 @@ func (st *settingsDlg) pageTransfers() []*Field {
 	case appsettings.TUIConflictRename:
 		fd.Choice = 3
 	}
-	fd.Hint = "applies to uploads, downloads and pastes; a preset never asks and never pre-checks"
+	fd.Hint = i18n.T("tui.settings.conflictHint")
 	st.keys[fd] = "conflict"
 	return []*Field{fd}
 }
 
 func (st *settingsDlg) pageNetwork() []*Field {
-	fdL := st.tune("listTimeout", "Listing timeout", stepListing, st.draft.tun.ListingTimeoutMS, "Default", msLabel,
-		"how long a listing, stat or link generation may wait on a silent source before it is cut off; every page of data resets the clock")
-	fdC := st.tune("compareTimeout", "Compare timeout", stepCompare, st.draft.tun.CompareTimeoutMS, "Default", msLabel,
-		"time budget for one deep pane-to-pane compare walk")
-	fdR := st.tune("retries", "S3 retry attempts", stepRetries, st.draft.tun.RetryAttempts, "Default", plainLabel,
-		"retries the SDK performs per S3 request before the error surfaces")
+	fdL := st.tune("listTimeout", i18n.T("settings.listTimeout"), stepListing, st.draft.tun.ListingTimeoutMS, i18n.T("settings.defOpt"), msLabel,
+		i18n.T("settings.listTimeoutHint"))
+	fdC := st.tune("compareTimeout", i18n.T("settings.compareTimeout"), stepCompare, st.draft.tun.CompareTimeoutMS, i18n.T("settings.defOpt"), msLabel,
+		i18n.T("settings.compareTimeoutHint"))
+	fdR := st.tune("retries", i18n.T("settings.retryAttempts"), stepRetries, st.draft.tun.RetryAttempts, i18n.T("settings.defOpt"), plainLabel,
+		i18n.T("settings.retryAttemptsHint"))
 	return []*Field{fdL, fdC, fdR}
 }
 
 func (st *settingsDlg) pageEngine() []*Field {
-	fdP := st.tune("partSize", "Multipart part size", stepPart, st.draft.tun.PartSizeMiB, "Auto", partLabel,
-		"part size for large transfers; Auto = SDK default (5 MiB)")
-	fdC := st.tune("partsInFlight", "Parts in flight", stepConc, st.draft.tun.PartConcurrency, "Auto", plainLabel,
-		"parts transferred concurrently per file; Auto = SDK default (5)")
-	fdS := st.tune("stallAfter", "Stall threshold", stepStall, st.draft.tun.StallAfterMS, "Default", msLabel,
-		"how long a transfer may sit without byte progress before it is flagged Stalled")
+	fdP := st.tune("partSize", i18n.T("settings.partSize"), stepPart, st.draft.tun.PartSizeMiB, i18n.T("settings.auto"), partLabel,
+		i18n.T("settings.partSizeHint"))
+	fdC := st.tune("partsInFlight", i18n.T("settings.partsInFlight"), stepConc, st.draft.tun.PartConcurrency, i18n.T("settings.auto"), plainLabel,
+		i18n.T("settings.partsInFlightHint"))
+	fdS := st.tune("stallAfter", i18n.T("settings.stallAfter"), stepStall, st.draft.tun.StallAfterMS, i18n.T("settings.defOpt"), msLabel,
+		i18n.T("settings.stallAfterHint"))
 	return []*Field{fdP, fdC, fdS}
 }
 
 // tune seats one engine knob as a choice over its steps: 0 is the default
 // or auto entry; an off-step stored value is appended so the choice shows
 // the real number.
-func (st *settingsDlg) tune(key, label string, steps []tuneStep, val int, auto string, fmtValue func(int) string, hint string) *Field {
+func (st *settingsDlg) tune(key, label string, steps []int, val int, auto string, fmtValue func(int) string, hint string) *Field {
 	labels := make([]string, len(steps))
 	sel, seen := 0, false
 	for i, s := range steps {
-		if s.label == "" {
+		if s == 0 {
 			labels[i] = auto
 		} else {
-			labels[i] = s.label
+			labels[i] = fmtValue(s)
 		}
-		if s.v == val {
+		if s == val {
 			sel, seen = i, true
 		}
 	}
 	if val > 0 && !seen {
-		steps = append(slices.Clone(steps), tuneStep{v: val, label: fmtValue(val)})
+		steps = append(slices.Clone(steps), val)
 		labels = append(labels, fmtValue(val))
 		sel = len(steps) - 1
 	}
@@ -355,37 +403,37 @@ func (st *settingsDlg) pageLogging() []*Field {
 	if i := slices.Index(logModes, st.draft.logMode); i >= 0 {
 		mode = i
 	}
-	fdM := st.form.Choice("Save logs to file", logModeLabels(), mode)
-	fdM.Hint = "where the log drawer lines (events.jsonl) are saved; the filters below gate only the file, never the drawer"
+	fdM := st.form.Choice(i18n.T("settings.logFile"), logModeLabels(), mode)
+	fdM.Hint = i18n.T("tui.settings.logHint")
 	var fdD *Field
 	fdM.Changed = func(*Field) {
 		fdD.Hidden = logModes[fdM.Choice] != api.LogModeCustom
 		st.dlg.Height = st.rows() + 7
 	}
 	st.keys[fdM] = "logMode"
-	fdD = st.form.Combo("Log folder", st.draft.logDir, nil)
+	fdD = st.form.Combo(i18n.T("tui.settings.logFolder"), st.draft.logDir, nil)
 	fdD.Hidden = mode != 2
-	fdD.Hint = string(glDown) + " lists the folders beside the typed path; .. walks up"
+	fdD.Hint = i18n.T("tui.settings.folderHint", "down", string(glDown))
 	fdD.OnOpen, fdD.OnPick = listProfileFiles, pickProfilePath
 	st.keys[fdD] = "logDir"
-	fdLv := st.form.Multi("Log file: levels", logLevels, st.draft.levels, "All")
+	fdLv := st.form.Multi(i18n.T("settings.logLevels"), logLevels, st.draft.levels, i18n.T("log.all"))
 	st.keys[fdLv] = "levels"
-	fdSc := st.form.Multi("Log file: areas", st.logOpts.AllScopes, st.draft.scopes, "All areas")
-	fdSc.Hint = "applies only to the log file " + glDash + " the in-app log view is not affected"
+	fdSc := st.form.Multi(i18n.T("settings.logScopes"), st.logOpts.AllScopes, st.draft.scopes, i18n.T("tui.settings.allAreas"))
+	fdSc.Hint = i18n.T("settings.logFilterHint")
 	st.keys[fdSc] = "scopes"
-	fdSrc := st.form.Multi("Log file: sources", st.logOpts.AllSources, st.draft.sources, "All sources")
+	fdSrc := st.form.Multi(i18n.T("settings.logSources"), st.logOpts.AllSources, st.draft.sources, i18n.T("tui.settings.allSources"))
 	st.keys[fdSrc] = "sources"
 	return []*Field{fdM, fdD, fdLv, fdSc, fdSrc}
 }
 
 func (st *settingsDlg) pageSecurity() []*Field {
-	fdS := st.form.Toggle("Secure storage (data at rest)", st.sec.Enabled)
+	fdS := st.form.Toggle(i18n.T("settings.secure"), st.sec.Enabled)
 	// the requirement leads: a screen narrower than the sheet cuts the tail
-	fdS.Hint = "needs the OS keyring and turns file logging off; encrypts the data-source store, keeps temp workspaces inside the config folder and clears pre-signed URLs from the clipboard"
+	fdS.Hint = i18n.T("settings.secureHint")
 	fdS.Changed = func(fd *Field) {
 		if !st.sec.KeyringAvailable {
 			fd.On = st.sec.Enabled // no keyring, no flip: the row stays on the on-disk truth
-			st.status = "OS keyring unavailable " + glDash + " secure storage needs it"
+			st.status = i18n.T("tui.settings.keyringMissing")
 			return
 		}
 		st.flipSecure(fd.On)
@@ -398,13 +446,13 @@ func (st *settingsDlg) pageSecurity() []*Field {
 	}
 	backend := st.sec.KeyringBackend
 	if !st.sec.KeyringAvailable {
-		backend = "OS keyring unavailable"
+		backend = i18n.T("settings.secKeyringNone")
 	}
 	return []*Field{
 		fdS,
-		st.form.Info("Secret store", backend),
-		st.form.Info("Editor workspace", dash(st.sec.EditorDir)),
-		st.form.Info("Transfer spool", dash(st.sec.SpoolDir)),
+		st.form.Info(i18n.T("settings.secKeyring"), backend),
+		st.form.Info(i18n.T("settings.secEditor"), dash(st.sec.EditorDir)),
+		st.form.Info(i18n.T("settings.secSpool"), dash(st.sec.SpoolDir)),
 	}
 }
 
@@ -417,7 +465,7 @@ func (st *settingsDlg) flipSecure(on bool) {
 		return
 	}
 	st.busy = true
-	st.status, st.note = "Applying"+glyphEllipsis, true
+	st.status, st.note = i18n.T("tui.progress.applying"), true
 	svc := st.owner.svc
 	goValue(st.owner.app, func() (settingsLoad, error) {
 		sec, err := svc.SetSecureStorage(on)
@@ -452,6 +500,11 @@ func (st *settingsDlg) fold() settingsSnap {
 	d := st.draft
 	for _, fd := range st.form.Fields {
 		switch st.keys[fd] {
+		case "lang":
+			d.prefs.Lang = ""
+			if fd.Choice >= 1 && fd.Choice < len(st.langs) {
+				d.prefs.Lang = st.langs[fd.Choice]
+			}
 		case "conflict":
 			d.prefs.Conflict = ""
 			if fd.Choice >= 1 && fd.Choice <= 3 {
@@ -497,7 +550,7 @@ func (st *settingsDlg) step(fd *Field) int {
 	if fd.Choice < 0 || fd.Choice >= len(steps) {
 		return 0
 	}
-	return steps[fd.Choice].v
+	return steps[fd.Choice]
 }
 
 // picked answers a multi field's ticked choices (a copy; empty = all).
@@ -517,14 +570,14 @@ func (st *settingsDlg) reset() {
 	st.draft = settingsSnap{prefs: appsettings.DefaultTUI(), tun: appsettings.Default(), logMode: api.LogModeOff}
 	st.show(st.page)
 	st.form.TakeFocus(false) // the sheet reads as freshly opened on its page
-	st.status, st.note = "defaults staged "+glDash+" Save applies them", true
+	st.status, st.note = i18n.T("tui.settings.defaultsStaged"), true
 }
 
 // close is Esc and Cancel: a dirty draft asks first, the desktop's
 // confirm; Discard drops the draft, Cancel keeps the sheet open.
 func (st *settingsDlg) close() {
 	if !st.busy && st.dirty() {
-		st.owner.promptConfirm("Unsaved changes", "Discard unsaved changes?", false, "Discard", func() {
+		st.owner.promptConfirm(i18n.T("settings.unsavedTitle"), i18n.T("settings.unsavedMsg"), false, i18n.T("settings.discard"), func() {
 			st.owner.app.PopModal()
 		})
 		return
@@ -534,9 +587,9 @@ func (st *settingsDlg) close() {
 
 // save applies the draft: the terminal preferences, then the engine
 // tuning, then the log-file preference — each only when it changed, all
-// on one worker road; the glyph set follows the stored preference at
-// once. A failed store toasts and the sheet is already closed (the
-// stores that did land hold, as on the desktop).
+// on one worker road; the language and the glyph set follow the stored
+// preference at once. A failed store toasts and the sheet is already
+// closed (the stores that did land hold, as on the desktop).
 func (st *settingsDlg) save() {
 	if st.busy {
 		return
@@ -572,12 +625,12 @@ func (st *settingsDlg) save() {
 		return stored, first
 	}, func(stored appsettings.TUIPrefs, err error) {
 		if err != nil {
-			st.owner.flash(string(glCross)+" "+err.Error(), false)
+			st.owner.flash(string(glCross)+" "+faceText(err), false)
 			return
 		}
 		st.owner.prefs = stored
-		st.owner.applyGlyphPrefs()
-		st.owner.flash(string(glCheck)+" Settings saved", true)
+		st.owner.applyPrefs()
+		st.owner.flash(string(glCheck)+" "+i18n.T("tui.settings.saved"), true)
 	})
 }
 
@@ -585,12 +638,21 @@ func (st *settingsDlg) save() {
 // per-transfer question runs), read at gesture time like the desktop.
 func (b *Browser) conflictPreset() string { return b.prefs.ConflictPolicy() }
 
-// applyGlyphPrefs seats the glyph set the stored preference asks for
-// (the locale decides under Auto), composes the rail and the listing
-// rows again under it (a row bakes its glyphs in when it is composed —
-// the switch must reach a listing that already sits on the frame, marks
-// surviving by key), re-seats a standing toast and repaints.
-func (b *Browser) applyGlyphPrefs() {
+// applyPrefs seats what the stored preference asks for — the language
+// (the locale decides under Auto) and the glyph set — and composes the
+// rail and the listing rows again under it (a row bakes its words and
+// glyphs in when it is composed — the switch must reach a face that
+// already sits on the frame, marks surviving by key), re-seats a
+// standing toast and repaints. Everything else on the face is composed
+// per draw and answers the switch by itself.
+func (b *Browser) applyPrefs() {
+	// the saved choice seats the session whatever S3B_TUI_LANG said at
+	// boot — the row is the live control; the override speaks again at
+	// the next boot
+	if code := i18n.ResolveSaved(b.prefs.Lang); code != i18n.Lang() {
+		i18n.SetLang(code)
+		b.titleTables()
+	}
 	if ascii, forced := b.prefs.GlyphsMode(); forced {
 		setGlyphSet(ascii)
 	} else {

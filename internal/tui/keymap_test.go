@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/MikkoP88/s3-bucket-browser/internal/apitest"
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
@@ -123,6 +124,56 @@ func TestKeymapDivergences(t *testing.T) {
 	}
 	if got := strings.Join(diverging, ","); got != "invert,new-folder,menu" {
 		t.Fatalf("the divergences = %q", got)
+	}
+}
+
+// TestKeymapKeysResolve pins the table's translated columns: every
+// section, action, note and mouse line, every command's What and section
+// and both section orders name a key the dictionaries carry (a key that
+// resolves nowhere would print itself on the sheet), each in every
+// language, and no column carries the prose itself — the English text is
+// never a key.
+func TestKeymapKeysResolve(t *testing.T) {
+	need := func(where, key string) {
+		t.Helper()
+		if key == "" {
+			return
+		}
+		if !i18n.Has(key) {
+			t.Errorf("%s carries %q, a key no dictionary has", where, key)
+			return
+		}
+		for _, c := range i18n.Codes() {
+			i18n.SetLang(c)
+			if got := i18n.T(key); got == key {
+				t.Errorf("%s carries %q: prints itself in %s", where, key, c)
+			}
+		}
+		i18n.SetLang("en")
+		if got := i18n.T(key); got == key {
+			t.Errorf("%s carries the prose %q, not a key", where, key)
+		}
+	}
+	for i := range keymap {
+		bd := &keymap[i]
+		need(bd.ID+" Section", bd.Section)
+		need(bd.ID+" Action", bd.Action)
+		need(bd.ID+" Note", bd.Note)
+		if bd.Owner == "mouse" {
+			need(bd.ID+" Keys", bd.Keys)
+		} else if i18n.Has(bd.Keys) {
+			t.Errorf("%s: a key line's Keys %q is a translation key — the dispatch would never match it", bd.ID, bd.Keys)
+		}
+	}
+	for _, sec := range sectionOrder {
+		need("sectionOrder", sec)
+	}
+	for _, c := range commands {
+		need(":"+c.Name+" What", c.What)
+		need(":"+c.Name+" Section", c.Section)
+	}
+	for _, sec := range commandSections {
+		need("commandSections", sec)
 	}
 }
 
@@ -523,7 +574,7 @@ func TestKeymapDispatchesThroughTheChain(t *testing.T) {
 func helpOf(t *testing.T, app *App) *helpAsk {
 	t.Helper()
 	d := app.TopModal()
-	if d == nil || d.Title != "Help" {
+	if d == nil || d.Title != i18n.T("menu.help") {
 		t.Fatalf("the help sheet must be open, got %+v", d)
 	}
 	ask, ok := d.Data.(*helpAsk)
@@ -546,14 +597,16 @@ func notesAfter(rows []helpRow, i int) string {
 	return strings.Join(parts, " ")
 }
 
-// noteText is a line's notes as the sheet lays them under the action.
+// noteText is a line's notes as the sheet lays them under the action, read
+// out of the English dictionary (the tests run in English; the columns
+// carry keys).
 func noteText(bd *Binding) string {
 	s := ""
 	if bd.diverges() {
-		s += " desktop: " + bd.Desktop
+		s += " " + i18n.En("tui.help.desktop", "key", bd.Desktop)
 	}
 	if bd.Note != "" {
-		s += " " + bd.Note
+		s += " " + i18n.English(bd.Note)
 	}
 	return s
 }
@@ -595,31 +648,33 @@ func TestHelpSheetListsTheKeyMap(t *testing.T) {
 			shown[section] = append(shown[section], r.keys)
 			var bd *Binding
 			for j := range keymap {
-				if keymap[j].Keys == r.keys && keymap[j].Section == section {
+				if keymap[j].keysLabel() == r.keys && sectionName(keymap[j].Section) == section {
 					bd = &keymap[j]
 				}
 			}
 			if bd == nil {
 				t.Fatalf("a sheet line names no table line: %+v", r)
 			}
-			if got, want := squash(r.text+" "+notesAfter(rows, i)), squash(bd.Action+noteText(bd)); got != want {
+			if got, want := squash(r.text+" "+notesAfter(rows, i)), squash(bd.action()+noteText(bd)); got != want {
 				t.Errorf("%s: the sheet says %q, the table says %q", bd.ID, got, want)
 			}
 		}
 	}
+	var wantHeadings []string
 	for _, sec := range sections() {
+		wantHeadings = append(wantHeadings, sectionName(sec))
 		var want []string
 		for i := range keymap {
 			if keymap[i].Section == sec {
-				want = append(want, keymap[i].Keys)
+				want = append(want, keymap[i].keysLabel())
 			}
 		}
-		if got := strings.Join(shown[sec], "|"); got != strings.Join(want, "|") {
+		if got := strings.Join(shown[sectionName(sec)], "|"); got != strings.Join(want, "|") {
 			t.Errorf("section %q on the sheet = %q, want %q", sec, got, strings.Join(want, "|"))
 		}
 	}
-	if strings.Join(headings, ",") != strings.Join(sections(), ",") {
-		t.Fatalf("the sheet's headings = %q, want %q", strings.Join(headings, ","), strings.Join(sections(), ","))
+	if strings.Join(headings, ",") != strings.Join(wantHeadings, ",") {
+		t.Fatalf("the sheet's headings = %q, want %q", strings.Join(headings, ","), strings.Join(wantHeadings, ","))
 	}
 
 	// The Commands page.
@@ -646,9 +701,9 @@ func TestHelpSheetListsTheKeyMap(t *testing.T) {
 		if c == nil {
 			t.Fatalf("a command line names no command: %+v", r)
 		}
-		want := c.What
+		want := c.what()
 		if c.Args != "" {
-			want += " argument: " + c.Args
+			want += " " + i18n.En("tui.help.argument", "grammar", c.Args)
 		}
 		if got := squash(r.text + " " + notesAfter(rows, i)); got != squash(want) {
 			t.Errorf(":%s on the sheet = %q, the table says %q", c.Name, got, squash(want))
@@ -665,8 +720,12 @@ func TestHelpSheetListsTheKeyMap(t *testing.T) {
 	if strings.Join(cmdLines, "|") != strings.Join(wantLines, "|") {
 		t.Fatalf("the Commands page's lines = %q, want every command in table order %q", strings.Join(cmdLines, "|"), strings.Join(wantLines, "|"))
 	}
-	if strings.Join(cmdHeadings, ",") != strings.Join(commandSections, ",") {
-		t.Fatalf("the Commands page's headings = %q, want %q", strings.Join(cmdHeadings, ","), strings.Join(commandSections, ","))
+	var wantCmdHeadings []string
+	for _, sec := range commandSections {
+		wantCmdHeadings = append(wantCmdHeadings, sectionName(sec))
+	}
+	if strings.Join(cmdHeadings, ",") != strings.Join(wantCmdHeadings, ",") {
+		t.Fatalf("the Commands page's headings = %q, want %q", strings.Join(cmdHeadings, ","), strings.Join(wantCmdHeadings, ","))
 	}
 	app.handle(KeyEvent{Key: KeyEsc})
 	if app.TopModal() != nil {
@@ -1128,7 +1187,7 @@ func TestNavigationHistory(t *testing.T) {
 	pumpEvents(t, app)
 	// Clear All starts the history over: the fresh seat records itself.
 	enterCommand(t, app, "clear")
-	m := waitModal(t, app, "Clear All")
+	m := waitModal(t, app, "Clear All"+glyphEllipsis)
 	if got := strings.Join(buttonLabels(m), ","); got != "Cancel,Clear" {
 		t.Fatalf("Clear All's buttons = %q", got)
 	}
@@ -1340,7 +1399,7 @@ func TestMenuAcceleratorsReadTheKeyMap(t *testing.T) {
 	b.openPanelMenu(panelXfer, 2, 2)
 	want = map[string]string{
 		"Pause": accelerator("pause-resume"), "Cancel": accelerator("cancel-job"),
-		"Retry failed items": accelerator("retry"), "Clear finished": accelerator("clear-finished"),
+		"Retry failed": accelerator("retry"), "Clear finished": accelerator("clear-finished"),
 	}
 	if app.menu == nil {
 		t.Fatal("the panel menu must open on the selected row")
@@ -1381,6 +1440,15 @@ func mdKeys(keys string) string {
 // mdCell escapes a table cell.
 func mdCell(s string) string { return strings.ReplaceAll(s, "|", "\\|") }
 
+// keysText is a line's Keys cell as the docs print it: the key caps as
+// written, a mouse line's words in English.
+func keysText(bd *Binding) string {
+	if bd.Owner == "mouse" {
+		return i18n.English(bd.Keys)
+	}
+	return bd.Keys
+}
+
 // keymapDocs is docs/tui.md's key map block: the F1 sheet's Keys page as
 // a table per section with the desktop key where the faces differ, and
 // the divergence list.
@@ -1395,21 +1463,21 @@ func keymapDocs() string {
 		"a line here and a line here is a key that works. The *Desktop* column names\n" +
 		"the desktop face's key where the two faces answer different keys.\n")
 	for _, sec := range sections() {
-		fmt.Fprintf(&sb, "\n### %s\n\n| Keys | Does | Desktop |\n| --- | --- | --- |\n", sec)
+		fmt.Fprintf(&sb, "\n### %s\n\n| Keys | Does | Desktop |\n| --- | --- | --- |\n", sectionName(sec))
 		for i := range keymap {
 			bd := &keymap[i]
 			if bd.Section != sec {
 				continue
 			}
-			does := bd.Action
+			does := i18n.English(bd.Action)
 			if bd.Note != "" {
-				does += " — " + bd.Note
+				does += " — " + i18n.English(bd.Note)
 			}
 			desktop := ""
 			if bd.diverges() {
 				desktop = bd.Desktop
 			}
-			fmt.Fprintf(&sb, "| %s | %s | %s |\n", mdKeys(bd.Keys), mdCell(does), mdCell(desktop))
+			fmt.Fprintf(&sb, "| %s | %s | %s |\n", mdKeys(keysText(bd)), mdCell(does), mdCell(desktop))
 		}
 	}
 	sb.WriteString("\n**Where the terminal answers a different key than the desktop** (the\n" +
@@ -1418,9 +1486,9 @@ func keymapDocs() string {
 	for i := range keymap {
 		bd := &keymap[i]
 		if bd.diverges() {
-			fmt.Fprintf(&sb, "- %s — the desktop's `%s`", bd.Action, bd.Desktop)
+			fmt.Fprintf(&sb, "- %s — the desktop's `%s`", i18n.English(bd.Action), bd.Desktop)
 			if bd.Note != "" {
-				fmt.Fprintf(&sb, " (%s)", bd.Note)
+				fmt.Fprintf(&sb, " (%s)", i18n.English(bd.Note))
 			}
 			sb.WriteString("\n")
 		}
@@ -1447,7 +1515,7 @@ func commandsDocs() string {
 		"*Commands* page renders it and the same test regenerates this block:\n\n" +
 		"| Command | Does |\n| --- | --- |\n")
 	for _, sec := range commandSections {
-		fmt.Fprintf(&sb, "| **%s** | |\n", sec)
+		fmt.Fprintf(&sb, "| **%s** | |\n", sectionName(sec))
 		for i := range commands {
 			c := &commands[i]
 			if c.Section != sec {
@@ -1457,7 +1525,7 @@ func commandsDocs() string {
 			for _, al := range c.Aliases {
 				line += " · `:" + al + "`"
 			}
-			what := c.What
+			what := i18n.English(c.What)
 			if c.Args != "" {
 				what += " — argument: `" + c.Args + "`"
 			}

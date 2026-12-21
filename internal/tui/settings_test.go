@@ -1,12 +1,14 @@
 package tui
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/appsettings"
 )
@@ -26,7 +28,7 @@ func settingsSheet(t *testing.T, app *App, b *Browser) (*Dialog, *settingsDlg) {
 	t.Helper()
 	t.Cleanup(func() { setGlyphSet(false) })
 	b.promptSettings()
-	m := waitModal(t, app, "Settings")
+	m := waitModal(t, app, i18n.T("settings.title")) // the seated language's title
 	return m, m.Data.(*settingsDlg)
 }
 
@@ -104,14 +106,19 @@ func TestSettingsSheetGrammar(t *testing.T) {
 		t.Fatalf("the keys must start on the first field (focusBtn=%d)", m.focusBtn)
 	}
 	fd := st.form.FocusedField()
-	if fd.Label != "Glyphs" || fd.Kind != FieldChoice || st.keys[fd] != "glyphs" || fd.ChoiceText() != "Auto (locale)" {
-		t.Fatalf("the first field is not the glyph set: %+v", fd)
+	if fd.Label != "Language" || fd.Kind != FieldChoice || st.keys[fd] != "lang" || fd.ChoiceText() != "Auto (locale)" || len(fd.Choices) != 16 {
+		t.Fatalf("the first field is not the language row: %+v", fd)
+	}
+	// Tab: the glyph set is the page's second field.
+	app.handle(KeyEvent{Key: KeyTab})
+	if fd = st.form.FocusedField(); fd.Label != "Glyphs" || fd.Kind != FieldChoice || st.keys[fd] != "glyphs" || fd.ChoiceText() != "Auto (locale)" {
+		t.Fatalf("the second field is not the glyph set: %+v", fd)
 	}
 	if len(st.pages) != 6 || st.page != 0 || st.pages[0].label != "Appearance" || st.pages[5].label != "Security" {
 		t.Fatalf("pages = %+v (page %d)", st.pages, st.page)
 	}
 	lines := draw(t, app, b)
-	for _, want := range []string{"Settings", " Appearance ", "File transfers", "Network", "Transfer engine", "Logging", "Security", "Alt or Ctrl + Left/Right", "Glyphs", "Auto (locale)", "S3B_TUI_ASCII"} {
+	for _, want := range []string{"Settings", " Appearance ", "File transfers", "Network", "Transfer engine", "Logging", "Security", "Alt or Ctrl + Left/Right", "Language", "Glyphs", "Auto (locale)", "S3B_TUI_ASCII"} {
 		if FindText(lines, want) < 0 {
 			t.Errorf("the sheet is missing %q:\n%s", want, strings.Join(lines, "\n"))
 		}
@@ -138,6 +145,7 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	if st.page != 0 {
 		t.Fatalf("Alt+Right off the last page must wrap to the first (page=%d)", st.page)
 	}
+	app.handle(KeyEvent{Key: KeyTab}) // Language → Glyphs
 	app.handle(KeyEvent{Key: KeyRight})
 	if st.page != 0 || st.form.FocusedField().ChoiceText() != "Unicode" {
 		t.Fatalf("a plain Right is the choice's cycle, not a page turn (page=%d, %q)", st.page, st.form.FocusedField().ChoiceText())
@@ -159,6 +167,7 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	// ── a dirty draft: the marker, the page turns keep the edit, Esc and
 	// Cancel gate behind the confirm ────────────────────────────────────
 	app.handle(KeyEvent{Key: KeyLeft, Mod: ModAlt}) // back to Appearance
+	app.handle(KeyEvent{Key: KeyTab})               // Language → Glyphs
 	app.handle(KeyEvent{Key: KeyRight})             // Unicode
 	app.handle(KeyEvent{Key: KeyRight})             // ASCII (7-bit)
 	if !st.dirty() {
@@ -169,6 +178,7 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	}
 	app.handle(KeyEvent{Key: KeyRight, Mod: ModAlt})
 	app.handle(KeyEvent{Key: KeyLeft, Mod: ModAlt})
+	app.handle(KeyEvent{Key: KeyTab}) // the page's first field is the language again
 	if fd = st.form.FocusedField(); fd.ChoiceText() != "ASCII (7-bit)" {
 		t.Fatalf("a page turn lost the edit: %q", fd.ChoiceText())
 	}
@@ -200,6 +210,7 @@ func TestSettingsSheetGrammar(t *testing.T) {
 
 	// ── Save: three pages, three stores, one worker road ────────────────
 	m, st = settingsSheet(t, app, b)
+	app.handle(KeyEvent{Key: KeyTab})   // Language → Glyphs
 	app.handle(KeyEvent{Key: KeyRight}) // Unicode
 	app.handle(KeyEvent{Key: KeyRight}) // ASCII (7-bit)
 	app.handle(KeyEvent{Key: KeyRight, Mod: ModAlt})
@@ -285,6 +296,7 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	// The sheet reopens on the stored truth on every page, and a Save with
 	// nothing changed writes nothing and says nothing.
 	m, st = settingsSheet(t, app, b)
+	app.handle(KeyEvent{Key: KeyTab}) // Language → Glyphs
 	if fd = st.form.FocusedField(); fd.ChoiceText() != "ASCII (7-bit)" || st.dirty() {
 		t.Fatalf("the sheet must reopen on the stored glyphs: %q dirty=%v", fd.ChoiceText(), st.dirty())
 	}
@@ -305,10 +317,11 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	// ── Reset stages the defaults; Save applies them, the glyph set
 	// follows ────────────────────────────────────────────────────────────
 	m, st = settingsSheet(t, app, b)
+	app.handle(KeyEvent{Key: KeyTab})   // Language → Glyphs
 	app.handle(KeyEvent{Key: KeyRight}) // Unicode → dirty
 	app.handle(KeyEvent{Key: KeyTab})   // off the field: Reset to defaults
 	if m.focusBtn != 0 {
-		t.Fatalf("Tab off the only field must land on Reset (focus=%d)", m.focusBtn)
+		t.Fatalf("Tab off the last field must land on Reset (focus=%d)", m.focusBtn)
 	}
 	app.handle(KeyEvent{Key: KeyEnter})
 	if st.status != "defaults staged "+glDash+" Save applies them" || !st.note || st.busy {
@@ -754,5 +767,120 @@ func TestSettingsInfoValueWindow(t *testing.T) {
 	// cell: the window is exactly truncateFits' answer either way.
 	if StringWidth(fd.Text) > vw-2 && !strings.Contains(got, glyphEllipsis) {
 		t.Fatalf("a value longer than its cell must carry the truncation marker: %q", got)
+	}
+}
+
+// TestBootSeatsStoredLanguage pins the boot's resolve order: the
+// S3B_TUI_LANG override first, then the stored choice, then the locale —
+// an unshipped override and an unshipped stored choice are ignored, and a
+// session that says nothing answers the environment (English when the
+// environment is silent too). The language is process state: every leg
+// restores the ambient one.
+func TestBootSeatsStoredLanguage(t *testing.T) {
+	prev := i18n.Lang()
+	t.Cleanup(func() { i18n.SetLang(prev) })
+	for _, tc := range []struct {
+		name, override, stored, locale, want string
+	}{
+		{"the override first", "sv", "de", "fi_FI.UTF-8", "sv"},
+		{"the stored choice over the locale", "", "de", "fi_FI.UTF-8", "de"},
+		{"auto follows the locale", "", "", "fi_FI.UTF-8", "fi"},
+		{"an unshipped override is ignored", "xx", "de", "fi_FI.UTF-8", "de"},
+		{"an unshipped stored choice follows the locale", "", "xx", "fi_FI.UTF-8", "fi"},
+		{"nothing said is the environment's", "", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := t.TempDir()
+			testEnvAt(t, cfg)
+			for _, k := range []string{"S3B_TUI_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
+				t.Setenv(k, "")
+			}
+			t.Setenv("S3B_TUI_LANG", tc.override)
+			t.Setenv("LANG", tc.locale)
+			if err := appsettings.SaveTUI(appsettings.TUIPrefs{Lang: tc.stored}); err != nil {
+				t.Fatal(err)
+			}
+			_, b, _ := bootBrowser(t, nil)
+			want := tc.want
+			if want == "" {
+				if want = i18n.Detect(); want == "" {
+					want = "en"
+				}
+			}
+			if i18n.Lang() != want {
+				t.Fatalf("boot with override=%q stored=%q locale=%q: Lang() = %q, want %q", tc.override, tc.stored, tc.locale, i18n.Lang(), want)
+			}
+			if b.prefs.Lang != tc.stored {
+				t.Fatalf("the face must carry the stored choice as stored: %+v", b.prefs)
+			}
+		})
+	}
+}
+
+// TestSettingsLanguageSwitch pins the Language row: a staged choice
+// applies nothing, Save switches the WHOLE face at once — the rail, the
+// listing, the toast itself — and stores the choice, the next sheet shows
+// it, and the way back is the same road. The boot override stands over
+// the whole test: S3B_TUI_LANG decides the boot, never a saved choice
+// (a Save that changed nothing visible would be the surprise).
+func TestSettingsLanguageSwitch(t *testing.T) {
+	prev := i18n.Lang()
+	t.Cleanup(func() { i18n.SetLang(prev) })
+	app, b, svc, _ := newLocalBrowser(t)
+	waitRows(t, app, b, 4)
+	t.Setenv("S3B_TUI_LANG", "sv") // after the boot: the override must not hold the row back
+	labels, codes := langChoices()
+	if codes[2] != "fi" {
+		t.Fatalf("the third choice must be Finnish (the desktop's order): %v", codes)
+	}
+	m, st := settingsSheet(t, app, b)
+	fd := st.form.FocusedField() // the Language row
+	if fd.ChoiceText() != labels[0] {
+		t.Fatalf("the Language row must open on Auto (nothing stored): %q", fd.ChoiceText())
+	}
+	for range 2 {
+		app.handle(KeyEvent{Key: KeyRight}) // Auto → English → Suomi
+	}
+	if fd.ChoiceText() != labels[2] || !st.dirty() {
+		t.Fatalf("the staged language = %q, want %q under a dirty draft", fd.ChoiceText(), labels[2])
+	}
+	if i18n.Lang() != "en" {
+		t.Fatalf("nothing applies before Save: Lang() = %q", i18n.Lang())
+	}
+	saveByKeys(t, app, m, st)
+	if app.TopModal() != nil {
+		t.Fatal("Save must close the sheet before the stores are written")
+	}
+	if toast := waitToast(t, app, b, "Asetukset tallennettu"); !b.toastOk {
+		t.Fatalf("the toast itself must answer the switch: %q ok=%v", toast, b.toastOk)
+	}
+	if i18n.Lang() != "fi" || b.prefs.Lang != "fi" || svc.GetTUISettings().Lang != "fi" {
+		t.Fatalf("the face, the browser and the store must all say fi: lang=%q prefs=%+v store=%+v", i18n.Lang(), b.prefs, svc.GetTUISettings())
+	}
+	var onDisk appsettings.TUIPrefs
+	if raw, err := os.ReadFile(prefsPath(t)); err != nil || json.Unmarshal(raw, &onDisk) != nil || onDisk.Lang != "fi" {
+		t.Fatalf("tuiprefs.json must carry the choice: %v %s", err, raw)
+	}
+	lines := draw(t, app, b)
+	for _, want := range []string{"Tietolähteet", "Objektit", "Nimi", "Koko", "Muokattu", string(glFolder) + " docs"} {
+		if FindText(lines, want) < 0 {
+			t.Errorf("the Finnish frame is missing %q:\n%s", want, strings.Join(lines, "\n"))
+		}
+	}
+	for _, stale := range []string{"Sources", "Objects", "Modified", "Settings saved"} {
+		if FindText(lines, stale) >= 0 {
+			t.Errorf("no English word may survive the switch (%q):\n%s", stale, strings.Join(lines, "\n"))
+		}
+	}
+	// the next sheet shows the stored truth, and the way back is the same road
+	m, st = settingsSheet(t, app, b)
+	if fd = st.form.FocusedField(); fd.ChoiceText() != labels[2] {
+		t.Fatalf("the reopened sheet must show the stored choice: %q", fd.ChoiceText())
+	}
+	app.handle(KeyEvent{Key: KeyLeft}) // Suomi → English
+	saveByKeys(t, app, m, st)
+	waitToast(t, app, b, "Settings saved")
+	if i18n.Lang() != "en" || svc.GetTUISettings().Lang != "en" {
+		t.Fatalf("the way back must land English everywhere: lang=%q store=%+v", i18n.Lang(), svc.GetTUISettings())
 	}
 }

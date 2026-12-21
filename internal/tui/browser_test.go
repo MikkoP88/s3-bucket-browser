@@ -508,7 +508,7 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 		t.Fatalf("Del must open the confirm dialog, got %+v", app.TopModal())
 	}
 	lines = draw(t, app, b)
-	if FindText(lines, "Delete 1 item(s)?") < 0 || FindText(lines, "renamed.txt") < 0 {
+	if FindText(lines, "Delete 1 item?") < 0 || FindText(lines, "renamed.txt") < 0 {
 		t.Fatalf("delete dialog must name its victim: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyEnter}) // focused button is Cancel
@@ -522,10 +522,10 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	}
 	app.handle(KeyEvent{Key: KeyDelete})
 	ask := waitReady(t, app)
-	if ask.escalate || !strings.Contains(ask.preview, "1 file(s), 0 folder(s)") {
+	if ask.escalate || !strings.Contains(ask.preview, "1 file, 0 folders") {
 		t.Fatalf("a single file must arm without escalation, got %+v", ask)
 	}
-	if FindText(draw(t, app, b), "1 file(s), 0 folder(s)") < 0 {
+	if FindText(draw(t, app, b), "1 file, 0 folders") < 0 {
 		t.Fatal("the armed dialog must show the counted preview")
 	}
 	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
@@ -553,13 +553,13 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 		t.Fatalf("uploaded file must appear in the listing: %s", rowNames(b))
 	}
 	lines = draw(t, app, b)
-	if FindText(lines, "Transfers") < 0 || FindText(lines, "up-source.txt") < 0 {
+	if FindText(lines, "File transfers") < 0 || FindText(lines, "up-source.txt") < 0 {
 		t.Fatal("transfers panel must show the finished upload")
 	}
 	// F3 hides the transfers panel (F8 is the desktop's inspector key —
 	// it opens the properties of the selected row instead).
 	app.handle(KeyEvent{Key: KeyF3})
-	if FindText(draw(t, app, b), "Transfers") >= 0 {
+	if FindText(draw(t, app, b), "File transfers") >= 0 {
 		t.Fatal("F3 must hide the transfers panel")
 	}
 
@@ -584,7 +584,7 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	}
 	// A new transfer brings the hidden panel back: whoever hid it still
 	// sees the next thing they started.
-	if lines = draw(t, app, b); FindText(lines, "Transfers") < 0 || FindText(lines, "up-source.txt") < 0 {
+	if lines = draw(t, app, b); FindText(lines, "File transfers") < 0 || FindText(lines, "up-source.txt") < 0 {
 		t.Fatalf("a new transfer must bring the transfers panel back: %q", lines)
 	}
 	// :clear-xfers drops the finished rows and closes the empty panel.
@@ -789,7 +789,7 @@ func TestBrowserS3PrefixArithmetic(t *testing.T) {
 	if b.bucket != "" {
 		t.Fatalf("an account-wide source boots at the bucket view, got %q", b.bucket)
 	}
-	if head := draw(t, app, b)[0]; !strings.Contains(head, "buckets") {
+	if head := draw(t, app, b)[0]; !strings.Contains(head, "Buckets") {
 		t.Fatalf("the crumb must name the bucket view: %q", head)
 	}
 	walkTo(t, app, b, "bkt")
@@ -1159,8 +1159,8 @@ func TestBrowserNoSources(t *testing.T) {
 		t.Fatalf("empty registry must greet with a hint, got %q ok=%v", b.toast, b.toastOk)
 	}
 	waitLegacy(t, app, b, 0) // an empty (absent) profiles.json counts 0: the hint stays generic
-	if !strings.Contains(b.toast, "seats the profiles.json sources") {
-		t.Fatalf("a zero count must keep the generic hint, got %q", b.toast)
+	if !strings.Contains(b.toast, "seats the profiles.json sources") || !strings.Contains(b.toast, ":source-new adds one") {
+		t.Fatalf("a zero count must keep the generic hint (the editor first, the legacy import second), got %q", b.toast)
 	}
 	if FindText(draw(t, app, b), "No sources yet") < 0 {
 		t.Fatal("the empty hint must reach the frame")
@@ -1205,14 +1205,14 @@ func TestLegacyImport(t *testing.T) {
 	app, b, _ := bootBrowser(t, nil)
 
 	waitLegacy(t, app, b, 1) // the count lands off-loop and re-words the hint
-	if !strings.Contains(b.toast, "seats 1 source(s) from profiles.json") || b.toastOk {
+	if !strings.Contains(b.toast, "seats 1 source from profiles.json") || b.toastOk {
 		t.Fatalf("the hint must name the on-disk count, got %q ok=%v", b.toast, b.toastOk)
 	}
 	if len(b.sources) != 0 {
 		t.Fatal("profiles.json must never seat a source silently")
 	}
 	enterCommand(t, app, "import-legacy")
-	got := waitToast(t, app, b, "imported 1 source(s)")
+	got := waitToast(t, app, b, "imported 1 source")
 	if !b.toastOk || !strings.Contains(got, "session only") {
 		t.Fatalf("the import toast must say what happened and where, got %q ok=%v", got, b.toastOk)
 	}
@@ -1226,7 +1226,7 @@ func TestLegacyImport(t *testing.T) {
 	// A second import re-saves the same source: same name, same seat.
 	b.toast = ""
 	enterCommand(t, app, "import-legacy")
-	waitToast(t, app, b, "imported 1 source(s)")
+	waitToast(t, app, b, "imported 1 source")
 	waitRows(t, app, b, 4)
 	if len(b.sources) != 1 {
 		t.Fatalf("re-import must not duplicate, got %d", len(b.sources))
@@ -1253,7 +1253,7 @@ func TestDeleteCountThenAct(t *testing.T) {
 	// Unarmed: Enter on Delete before the count lands is a no-op.
 	walkTo(t, app, b, "small.txt")
 	app.handle(KeyEvent{Key: KeyDelete})
-	if lines := draw(t, app, b); FindText(lines, "counting") < 0 {
+	if lines := draw(t, app, b); FindText(lines, "Counting") < 0 {
 		t.Fatalf("the dialog must say it is counting until the preview lands: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
@@ -1265,7 +1265,7 @@ func TestDeleteCountThenAct(t *testing.T) {
 		t.Fatalf("an unarmed Delete must delete nothing, got %d keys", len(fake.Keys("bkt")))
 	}
 	ask := waitReady(t, app)
-	if ask.escalate || !strings.Contains(ask.preview, "1 item(s) "+glSep+" 1 object(s), 0 folder(s)") {
+	if ask.escalate || !strings.Contains(ask.preview, "1 item "+glSep+" 1 object, 0 folders") {
 		t.Fatalf("a single object must arm without escalation, got %+v", ask)
 	}
 	app.handle(KeyEvent{Key: KeyEnter}) // focus still on Delete
@@ -1279,11 +1279,11 @@ func TestDeleteCountThenAct(t *testing.T) {
 	walkTo(t, app, b, "many")
 	app.handle(KeyEvent{Key: KeyDelete})
 	ask = waitReady(t, app)
-	if !ask.escalate || !strings.Contains(ask.preview, "51 item(s) "+glSep+" 0 object(s), 1 folder(s)") {
+	if !ask.escalate || !strings.Contains(ask.preview, "51 items "+glSep+" 0 objects, 1 folder") {
 		t.Fatalf("a 51-object folder must demand the typed escalation, got %+v", ask)
 	}
 	lines := draw(t, app, b)
-	if FindText(lines, `Type "delete" to confirm:`) < 0 || FindText(lines, "51 item(s)") < 0 {
+	if FindText(lines, `Type "delete" to confirm:`) < 0 || FindText(lines, "51 items") < 0 {
 		t.Fatalf("the escalated dialog must show its counts and the typed demand: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
@@ -1364,7 +1364,7 @@ func TestTransferConflictPolicy(t *testing.T) {
 		t.Fatalf("the per-file conflict dialog is Cancel / Start, got %s", got)
 	}
 	lines := draw(t, app, b)
-	for _, want := range []string{"These files already exist at the destination", "alpha.txt", "[x]", "overwrite", "9 B", "12 B", "1 overwrite " + glSep + " 0 skip " + glSep + " 0 rename"} {
+	for _, want := range []string{"These files already exist at the destination", "alpha.txt", "[x]", "Overwrite", "9 B", "12 B", "1 Overwrite " + glSep + " 0 Skip " + glSep + " 0 Rename"} {
 		if FindText(lines, want) < 0 {
 			t.Fatalf("conflict dialog missing %q: %q", want, lines)
 		}
@@ -1381,7 +1381,7 @@ func TestTransferConflictPolicy(t *testing.T) {
 	// s on the cursor row: skip — the transfer runs and keeps the occupant.
 	b.upload(p)
 	pick(key('s'))
-	if lines = draw(t, app, b); FindText(lines, "0 overwrite "+glSep+" 1 skip") >= 0 {
+	if lines = draw(t, app, b); FindText(lines, "0 Overwrite "+glSep+" 1 Skip") >= 0 {
 		t.Fatal("the dialog must be closed once Start fired")
 	}
 	x := waitXfer(t, app, b, 0)
@@ -1443,18 +1443,18 @@ func TestTransferConflictPolicy(t *testing.T) {
 		t.Fatalf("the conflict dialog's default must be Cancel (Enter alone starts nothing): focus=%d buttons=%v", m.focusBtn, buttonLabels(m))
 	}
 	lines = draw(t, app, b)
-	for _, want := range []string{"pair/a.txt", "pair/b.txt", "2 overwrite " + glSep + " 0 skip " + glSep + " 0 rename"} {
+	for _, want := range []string{"pair/a.txt", "pair/b.txt", "2 Overwrite " + glSep + " 0 Skip " + glSep + " 0 Rename"} {
 		if FindText(lines, want) < 0 {
 			t.Fatalf("two-row conflict dialog missing %q: %q", want, lines)
 		}
 	}
 	app.handle(key('S')) // every checked row → skip
-	if lines = draw(t, app, b); FindText(lines, "0 overwrite "+glSep+" 2 skip "+glSep+" 0 rename") < 0 {
+	if lines = draw(t, app, b); FindText(lines, "0 Overwrite "+glSep+" 2 Skip "+glSep+" 0 Rename") < 0 {
 		t.Fatalf("S must apply skip to the checked rows: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyDown}) // cursor → b.txt
 	app.handle(key('o'))               // only that row → overwrite
-	if lines = draw(t, app, b); FindText(lines, "1 overwrite "+glSep+" 1 skip "+glSep+" 0 rename") < 0 {
+	if lines = draw(t, app, b); FindText(lines, "1 Overwrite "+glSep+" 1 Skip "+glSep+" 0 Rename") < 0 {
 		t.Fatalf("o must answer the cursor row alone: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyTab})
@@ -1490,5 +1490,36 @@ func TestToastExpiryRepaints(t *testing.T) {
 	b.onMsg(AppMsg{Kind: MsgTick}) // a live toast: nothing to repaint for
 	if b.toast != "another" || app.dirty {
 		t.Fatalf("a live toast must neither clear nor repaint: toast=%q dirty=%v", b.toast, app.dirty)
+	}
+}
+
+// The resting status line of an EMPTY rail is the greeting — once any
+// toast has expired the face still says how to seat a source; the key
+// hints name verbs that would all refuse there (TUI-27: the language
+// switch's own toast expired onto the hints). A face with a source keeps
+// the hints — etiquette_test.go's sweep pins them.
+func TestEmptyRailRestingStatusIsTheGreeting(t *testing.T) {
+	app, b, _ := newTestBrowser(t, nil)
+	pumpEvents(t, app)
+	if len(b.sources) != 0 || !strings.HasPrefix(b.toast, "No sources yet") {
+		t.Fatalf("a fresh session must greet on an empty rail: sources=%d toast=%q", len(b.sources), b.toast)
+	}
+	b.flash(string(glCheck)+" Settings saved", true) // any toast stands over the greeting for its time
+	if lines := draw(t, app, b); FindText(lines, "Settings saved") < 0 {
+		t.Fatalf("a live toast owns the status line:\n%s", strings.Join(lines, "\n"))
+	}
+	b.toastT = time.Now().Add(-toastTTL - time.Second)
+	b.onMsg(AppMsg{Kind: MsgTick})
+	if b.toast != "" {
+		t.Fatalf("the toast must expire, got %q", b.toast)
+	}
+	lines := draw(t, app, b)
+	if FindText(lines, "No sources yet") < 0 || FindText(lines, ":source-new adds one") < 0 || FindText(lines, "f1 help") >= 0 {
+		t.Fatalf("an empty rail's resting status line must be the greeting, never the key hints:\n%s", strings.Join(lines, "\n"))
+	}
+	// the legacy count reaches the resting line live, with no re-flash
+	b.legacyN = 3
+	if lines = draw(t, app, b); FindText(lines, "3 sources from profiles.json") < 0 {
+		t.Fatalf("the counted greeting must reach the resting line:\n%s", strings.Join(lines, "\n"))
 	}
 }

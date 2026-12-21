@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/appsettings"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/listing"
@@ -48,12 +49,34 @@ const (
 	logDrawerLines = 500
 )
 
+// statusHints is the status bar's key-hint strip in its order: the key
+// cap and the translation key of the word it does. The caps are the keys
+// themselves (never translated); the words ride the dictionaries (the
+// word column is a key the translation law checks).
+var statusHints = []struct{ keys, word string }{
+	{keys: "f1", word: "tui.hint.help"}, {keys: "f2", word: "tui.hint.rename"}, {keys: "f7", word: "tui.hint.mkdir"}, {keys: "del", word: "tui.hint.delete"},
+	{keys: "u", word: "tui.hint.upload"}, {keys: "d", word: "tui.hint.download"}, {keys: "c", word: "tui.hint.copy"}, {keys: "v", word: "tui.hint.paste"},
+	{keys: "f3", word: "tui.hint.xfers"}, {keys: "ctrl+l", word: "tui.hint.log"}, {keys: "q", word: "tui.hint.quit"},
+}
+
 // statusHintsLine is the status bar's key-hint strip, built from the
 // active glyph set so the ASCII face stays pure ASCII.
 func statusHintsLine() string {
-	return " f1 help " + glSep + " f2 rename " + glSep + " f7 mkdir " + glSep + " del delete " + glSep +
-		" u upload " + glSep + " d download " + glSep + " c copy " + glSep + " v paste " + glSep + " f3 xfers " + glSep +
-		" ctrl+l log " + glSep + " q quit"
+	parts := make([]string, len(statusHints))
+	for i, h := range statusHints {
+		parts[i] = " " + h.keys + " " + i18n.T(h.word) + " "
+	}
+	return strings.Join(parts, string(glSep))
+}
+
+// titleTables seats the source rail's and the listing's titles and column
+// heads in the seated language — at the boot and at a language switch.
+func (b *Browser) titleTables() {
+	b.src.Title = i18n.T("search.scope")
+	b.src.Cols[0].Title = i18n.T("col.source")
+	b.grid.Cols[0].Title = i18n.T("col.name")
+	b.grid.Cols[1].Title = i18n.T("col.size")
+	b.grid.Cols[2].Title = i18n.T("tui.col.modified")
 }
 
 // Panel focus: Tab walks the listing → the source rail → the transfers
@@ -139,6 +162,10 @@ type Browser struct {
 	// expires: the gate's boot flashed it behind the modal, and a user who
 	// just unlocked an empty face should not land on a silent status line.
 	greetAfter bool
+	// toastGreet: the toast standing is the empty-rail greeting (the
+	// legacy count re-seats it once the old store has been read); any
+	// other flash clears it.
+	toastGreet bool
 
 	panel   int // panelNone | panelXfer | panelTasks — which bottom panel holds the keys
 	xfer    []*xferRow
@@ -246,14 +273,15 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 		version: version,
 	}
 
-	b.src = NewTable("Sources", Column{Title: "Source", Flex: true})
+	b.src = NewTable("", Column{Flex: true})
 	b.src.OnActivate = func(r *Row) { b.pickSourceByRow(r) }
 
-	b.grid = NewTable("Objects",
-		Column{Title: "Name", Flex: true},
-		Column{Title: "Size", Width: 10, Right: true},
-		Column{Title: "Modified", Width: 16, Right: true},
+	b.grid = NewTable("",
+		Column{Flex: true},
+		Column{Width: 10, Right: true},
+		Column{Width: 16, Right: true},
 	)
+	b.titleTables()
 	b.grid.Multi = true
 	b.grid.OnActivate = func(*Row) { b.openEntry() }
 	b.grid.OnHeader = func(col int) { b.sortBy(col) }
@@ -285,14 +313,14 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 	if len(b.sources) > 0 {
 		b.dial(0)
 	} else {
-		b.flash(b.noSourcesHint(), false)
+		b.greet()
 		goValue(app, legacySources, func(srcs []profile.Source, err error) {
 			if err != nil {
 				return // the hint stays; :import-legacy reports the error itself
 			}
 			b.legacyN = len(srcs)
-			if len(b.sources) == 0 && strings.HasPrefix(b.toast, "No sources yet") {
-				b.flash(b.noSourcesHint(), false)
+			if len(b.sources) == 0 && b.toastGreet {
+				b.greet()
 			}
 		})
 	}
@@ -303,9 +331,17 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 // face, with the on-disk count once it is known.
 func (b *Browser) noSourcesHint() string {
 	if b.legacyN > 0 {
-		return fmt.Sprintf("No sources yet %s :import-legacy seats %d source(s) from profiles.json", glDash, b.legacyN)
+		return i18n.N("tui.hint.noSourcesCounted", b.legacyN)
 	}
-	return "No sources yet " + glDash + " :import-legacy seats the profiles.json sources"
+	return i18n.T("tui.hint.noSources")
+}
+
+// greet flashes the empty-rail greeting and remembers that the toast
+// standing is the greeting, so the legacy count can re-seat it once the
+// old store has been read.
+func (b *Browser) greet() {
+	b.flash(b.noSourcesHint(), false)
+	b.toastGreet = true
 }
 
 // Close retires the live listing (called once the loop exits).
@@ -315,8 +351,8 @@ func (b *Browser) Close() { b.cancelList() }
 
 func (b *Browser) Draw(s *Screen) {
 	if b.TooSmall() {
-		s.Text(0, 0, "terminal too small", stDanger())
-		s.Text(0, 1, fmt.Sprintf("need at least %dx%d", minCols, minRows), stDim())
+		s.Text(0, 0, i18n.T("tui.tooSmall"), stDanger())
+		s.Text(0, 1, i18n.T("tui.needSize", "w", minCols, "h", minRows), stDim())
 		return
 	}
 	w, h := s.Size()
@@ -350,18 +386,18 @@ func (b *Browser) Draw(s *Screen) {
 	s.TextRight(w-2, 0, b.version+" ", stDim())
 
 	// Source rail + listing.
-	railW := min(30, max(w/4, 18))
+	railW := min(30, max(w/4, 18, StringWidth(b.src.Title)+6)) // the rail's title whole in the seated language (the box's title budget)
 	b.src.SetRect(0, 1, railW, bodyH)
 	b.src.Focused = b.pane && b.panel == panelNone
 	b.src.Draw(s)
 
 	b.grid.SetRect(railW, 1, w-railW, bodyH)
 	b.grid.Focused = !b.pane && b.panel == panelNone
-	b.grid.Title = "Objects"
+	b.grid.Title = i18n.T("objects")
 	if b.loading {
-		b.grid.Title = "Objects " + glSep + " loading" + glyphEllipsis
+		b.grid.Title = i18n.T("objects") + " " + string(glSep) + " " + i18n.T("loading")
 	} else if b.filter != "" {
-		b.grid.Title = "Objects " + glSep + " " + b.filter
+		b.grid.Title = i18n.T("objects") + " " + string(glSep) + " " + b.filter
 	}
 	b.grid.Draw(s)
 
@@ -369,7 +405,7 @@ func (b *Browser) Draw(s *Screen) {
 	y := h - 1
 	if taskH > 0 {
 		y -= taskH
-		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: taskH}, Title: "Tasks", Hint: "f6", Focused: b.panel == panelTasks}
+		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: taskH}, Title: i18n.T("tasks.title"), Hint: accelerator("tasks"), Focused: b.panel == panelTasks}
 		bx.Draw(s)
 		ix, iy, iw, _ := bx.Inner()
 		visible := taskH - 2
@@ -388,7 +424,7 @@ func (b *Browser) Draw(s *Screen) {
 	}
 	if xferH > 0 {
 		y -= xferH
-		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: xferH}, Title: "Transfers", Hint: "f3", Focused: b.panel == panelXfer}
+		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: xferH}, Title: i18n.T("transfer.managerTitle"), Hint: accelerator("transfers"), Focused: b.panel == panelXfer}
 		bx.Draw(s)
 		ix, iy, iw, _ := bx.Inner()
 		visible := xferH - 2
@@ -436,7 +472,7 @@ func (b *Browser) Draw(s *Screen) {
 	}
 	if logH > 0 {
 		y -= logH
-		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: logH}, Title: "Event log", Hint: "ctrl+l", Focused: false}
+		bx := Box{BaseWidget: BaseWidget{x: 0, y: y, w: w, h: logH}, Title: i18n.T("tui.panel.log"), Hint: accelerator("log"), Focused: false}
 		bx.Draw(s)
 		ix, iy, iw, _ := bx.Inner()
 		// The ring's tail, newest at the bottom — the line a verdict just
@@ -599,14 +635,17 @@ func (b *Browser) drawTask(s *Screen, x, y, w int, t *api.TaskInfo, sel bool) {
 			st = Style{Bg: theme.SelBg, Fg: theme.Danger}
 		}
 	}
-	kind := t.Kind
-	if t.Phase != "" && t.Status == api.TaskRunning {
-		kind += "/" + t.Phase
+	// The row leads with its verb, then the label (a window — the
+	// desktop's own row); the phase chip and the verdict sit at the right.
+	s.Text(x, y, truncateFits(taskVerb(t)+" "+asciiSafe(t.Label), w/2), st)
+	end := x + w - 2
+	if tail := taskTail(t); tail != "" {
+		s.TextRight(end, y, tail, st)
+		end -= StringWidth(tail) + 3
 	}
-	s.Text(x, y, truncateFits(kind, 14), st)
-	s.Text(x+16, y, truncateFits(asciiSafe(t.Label), w/2-16), st)
-	tail := taskTail(t)
-	s.TextRight(x+w-2, y, tail, st)
+	if chip := taskPhase(t); chip != "" {
+		s.TextRight(end, y, chip, stDim())
+	}
 }
 
 // taskTail is the right edge of a tasks row: the verdict for a settled
@@ -614,11 +653,11 @@ func (b *Browser) drawTask(s *Screen, x, y, w int, t *api.TaskInfo, sel bool) {
 func taskTail(t *api.TaskInfo) string {
 	switch t.Status {
 	case api.TaskDone:
-		return string(glCheck) + " done"
+		return string(glCheck) + " " + i18n.T("transfer.stDone")
 	case api.TaskError:
 		return string(glCross) + " " + truncateFits(asciiSafe(t.Error), 24)
 	case api.TaskCanceled:
-		return string(glCross) + " canceled"
+		return string(glCross) + " " + i18n.T("transfer.stCanceled")
 	}
 	if t.TotalUnits > 0 {
 		return fmt.Sprintf("%d/%d", t.DoneUnits, t.TotalUnits)
@@ -626,7 +665,61 @@ func taskTail(t *api.TaskInfo) string {
 	if t.Current != "" {
 		return truncateFits(asciiSafe(t.Current), 28)
 	}
-	return t.Status
+	return i18n.T("transfer.stRunning") // queued or running without a count: the status chip's word
+}
+
+// taskVerb is the desktop's taskKindVerb in the terminal's glyphs: the
+// action's translated verb leading the row, the raw kind in brackets for
+// one the desktop does not name either.
+func taskVerb(t *api.TaskInfo) string {
+	switch t.Kind {
+	case "upload":
+		return string(glUp) + " " + i18n.T("transfer.verbUploading")
+	case "download":
+		return string(glDown) + " " + i18n.T("transfer.verbDownloading")
+	case "transfer", "copy":
+		return string(glSwap) + " " + i18n.T("transfer.verbCopying")
+	case "move":
+		return string(glSwap) + " " + i18n.T("transfer.verbMoving")
+	case "delete":
+		return string(glCross) + " " + i18n.T("tasks.verbDelete")
+	case "purge":
+		return string(glCross) + " " + i18n.T("tasks.verbPurge")
+	case "empty":
+		return i18n.T("tasks.verbEmpty")
+	case "convert":
+		return i18n.T("tasks.verbConvert")
+	case "search":
+		return i18n.T("tasks.verbSearch")
+	case "list":
+		return i18n.T("tasks.verbListing")
+	case "edit":
+		return i18n.T("tasks.verbEdit")
+	case "mkdir", "mkfile":
+		return i18n.T("tasks.verbMkdir")
+	case "compare":
+		return i18n.T("tasks.verbCompare")
+	case "doctor":
+		return i18n.T("tasks.verbDoctor")
+	}
+	return "[" + t.Kind + "]"
+}
+
+// taskPhase is a running task's phase chip — the desktop's: the count
+// phase, a pause, the move's cleanup; "" for the rest.
+func taskPhase(t *api.TaskInfo) string {
+	if t.Status != api.TaskRunning && t.Status != api.TaskQueued {
+		return ""
+	}
+	switch t.Phase {
+	case api.TaskPhaseCount:
+		return i18n.T("tasks.counting")
+	case api.PhasePaused:
+		return i18n.T("transfer.pausedChip")
+	case api.PhaseCleanup: // TaskPhaseCleanup is the same word
+		return i18n.T("transfer.phaseCleanup")
+	}
+	return ""
 }
 
 // TooSmall reports that the screen is below the layout floor: Draw
@@ -655,7 +748,7 @@ func (b *Browser) drawStatus(s *Screen, w, h int) {
 	}
 	count := ""
 	if n := len(b.view); n > 0 {
-		count = fmt.Sprintf("%d item%s ", n, plural(n))
+		count = i18n.N("tui.status.items", n) + " "
 	}
 	if b.toast != "" && time.Since(b.toastT) < toastTTL {
 		st := stWarn()
@@ -664,7 +757,16 @@ func (b *Browser) drawStatus(s *Screen, w, h int) {
 		}
 		s.Text(1, y, truncateFits(b.toast, w-StringWidth(count)-2), st)
 	} else {
-		s.Text(0, y, truncateFits(statusHintsLine(), w-StringWidth(count)-1), stDim())
+		// the resting status line: a face with sources names its keys; an
+		// empty rail says how to seat a source — every verb the hints
+		// advertise would refuse there (TUI-27: the language switch's own
+		// toast expired onto the key hints of a face that had nothing to
+		// act on)
+		text := statusHintsLine()
+		if len(b.sources) == 0 {
+			text = b.noSourcesHint()
+		}
+		s.Text(0, y, truncateFits(text, w-StringWidth(count)-2), stDim()) // a cell of air before the count
 	}
 	s.TextRight(w-2, y, count, stDim())
 }
@@ -674,13 +776,13 @@ func (b *Browser) drawStatus(s *Screen, w, h int) {
 func xferTail(x *xferRow) string {
 	switch {
 	case x.Err != "":
-		return string(glCross) + " failed "
+		return string(glCross) + " " + i18n.T("transfer.stError") + " "
 	case x.Cancel:
-		return string(glCross) + " canceled "
+		return string(glCross) + " " + i18n.T("transfer.stCanceled") + " "
 	case x.Done:
-		return string(glCheck) + " done "
+		return string(glCheck) + " " + i18n.T("transfer.stDone") + " "
 	case x.Totl > 0:
-		pct := fmt.Sprintf("%d%% ", int(float64(x.Sent)/float64(x.Totl)*100))
+		pct := fmt.Sprintf("%d%%", int(float64(x.Sent)/float64(x.Totl)*100)) + " "
 		if x.Paused {
 			return string(glVert) + string(glVert) + " " + pct
 		}
@@ -854,7 +956,7 @@ func (b *Browser) cycleFocus(back bool) {
 func (b *Browser) toggleXfers() {
 	b.xferOn = !b.xferOn
 	if b.xferOn && len(b.xfer) == 0 {
-		b.flash("no transfers yet "+glDash+" u uploads, d downloads", false)
+		b.flash(i18n.T("tui.xfer.noneYet"), false)
 	}
 	b.releasePanel(panelXfer)
 }
@@ -949,16 +1051,16 @@ func (b *Browser) requestQuit() {
 func (b *Browser) confirmExit(reason string) {
 	dw := max(StringWidth(reason)+6, 48)
 	d := &Dialog{
-		Title:  "Exit s3b",
+		Title:  i18n.T("tui.exit.title"),
 		Width:  min(dw, 80),
 		Height: 7,
 		Content: func(s *Screen, x, y, w, _ int) {
 			s.Text(x, y+1, truncateFits(reason, w), stWarn())
-			s.Text(x, y+3, "Exit anyway?", stPlain())
+			s.Text(x, y+3, i18n.T("tui.exit.anywayQ"), stPlain())
 		},
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: func() { b.app.PopModal() }},
-			{Label: "Exit anyway", Style: Style{Fg: theme.Danger}, Action: func() {
+			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
+			{Label: i18n.T("tui.exit.anyway"), Style: Style{Fg: theme.Danger}, Action: func() {
 				b.svc.ConfirmExit()
 				b.app.Quit()
 			}},
@@ -980,12 +1082,13 @@ func (b *Browser) readOnly() bool {
 	return b.seated() && b.sources[b.sel].ReadOnly
 }
 
-// refuseReadOnly is the write verbs' one refusal.
+// refuseReadOnly is the write verbs' one refusal; verb is the verb's
+// word in the seated language (i18n.T of a tui.verb.* key).
 func (b *Browser) refuseReadOnly(verb string) bool {
 	if !b.readOnly() {
 		return false
 	}
-	b.flash(fmt.Sprintf("%s is read-only %s %s refused", b.sources[b.sel].Name, glDash, verb), false)
+	b.flash(i18n.T("tui.ro.refused", "name", b.sources[b.sel].Name, "verb", verb), false)
 	return true
 }
 
@@ -1002,7 +1105,7 @@ func (b *Browser) cancelListing() {
 	b.pending = nil
 	b.loading = false
 	b.applyView()
-	b.flash("listing canceled", false)
+	b.flash(i18n.T("tui.listing.canceled"), false)
 }
 
 // ── the bottom panels: transfers and tasks ─────────────────────────────────
@@ -1130,23 +1233,23 @@ func (b *Browser) panelMouse(panel int, m MouseEvent, r [4]int) bool {
 func (b *Browser) xferPauseResume() {
 	x := b.xferSelRow()
 	if x == nil {
-		b.flash("no transfer selected", false)
+		b.flash(i18n.T("tui.xfer.noSelection"), false)
 		return
 	}
 	if !x.live() {
-		b.flash(x.Label+" is not running", false)
+		b.flash(i18n.T("tui.xfer.notRunning", "name", x.Label), false)
 		return
 	}
 	if x.Paused {
 		if b.svc.ResumeTransfer(x.ID) {
 			x.Paused = false
-			b.flash("resumed "+x.Label, true)
+			b.flash(i18n.T("tui.xfer.resumed", "name", x.Label), true)
 		}
 		return
 	}
 	if b.svc.PauseTransfer(x.ID) {
 		x.Paused = true
-		b.flash("paused "+x.Label, true)
+		b.flash(i18n.T("tui.xfer.paused", "name", x.Label), true)
 	}
 }
 
@@ -1155,31 +1258,31 @@ func (b *Browser) xferPauseResume() {
 func (b *Browser) panelCancel() {
 	if b.panel == panelTasks {
 		if b.taskSel < 0 || b.taskSel >= len(b.tasks) {
-			b.flash("no task selected", false)
+			b.flash(i18n.T("tui.task.noSelection"), false)
 			return
 		}
 		t := b.tasks[b.taskSel]
 		if t.Status != api.TaskRunning && t.Status != api.TaskQueued {
-			b.flash(t.Label+" is not running", false)
+			b.flash(i18n.T("tui.task.notRunning", "name", t.Label), false)
 			return
 		}
 		if b.svc.CancelTask(t.ID) {
-			b.flash("canceling "+t.Label, true)
+			b.flash(i18n.T("tui.task.canceling", "name", t.Label), true)
 		}
 		b.syncTasks()
 		return
 	}
 	x := b.xferSelRow()
 	if x == nil {
-		b.flash("no transfer selected", false)
+		b.flash(i18n.T("tui.xfer.noSelection"), false)
 		return
 	}
 	if !x.live() {
-		b.flash(x.Label+" is not running", false)
+		b.flash(i18n.T("tui.xfer.notRunning", "name", x.Label), false)
 		return
 	}
 	if b.svc.CancelTransfer(x.ID) {
-		b.flash("canceling "+x.Label, true)
+		b.flash(i18n.T("tui.xfer.canceling", "name", x.Label), true)
 	}
 }
 
@@ -1189,15 +1292,15 @@ func (b *Browser) panelCancel() {
 func (b *Browser) xferRetry() {
 	x := b.xferSelRow()
 	if x == nil {
-		b.flash("no transfer selected", false)
+		b.flash(i18n.T("tui.xfer.noSelection"), false)
 		return
 	}
 	if !x.settledFailed() {
-		b.flash("nothing to retry "+glDash+" "+x.Label+" did not fail", false)
+		b.flash(i18n.T("tui.xfer.nothingToRetry", "name", x.Label), false)
 		return
 	}
 	id := x.ID
-	b.startJob("retry "+strings.TrimPrefix(x.Label, "retry "), func() (string, error) {
+	b.startJob(i18n.T("tui.xfer.retryLabel", "name", strings.TrimPrefix(x.Label, i18n.T("tui.xfer.retryLabel", "name", ""))), func() (string, error) {
 		return b.svc.RetryTransfer(id)
 	})
 }
@@ -1247,19 +1350,19 @@ func (b *Browser) openContextMenu(mx, my int) {
 	// Every accelerator reads off the key map (accelerator): the menu
 	// names the key the face answers, or the sheet and the menu drift.
 	items := []menuAction{
-		{MenuItem{Label: "Open", Accelerator: accelerator("open"), Disabled: !has || !e.IsDir}, b.openEntry},
-		{MenuItem{Label: "Properties", Accelerator: accelerator("properties"), Disabled: !has}, b.showProperties},
-		{MenuItem{Label: "Rename" + glyphEllipsis, Accelerator: accelerator("rename"), Disabled: !has || ro}, b.promptRename},
-		{MenuItem{Label: "Delete" + glyphEllipsis, Accelerator: accelerator("delete"), Danger: true, Disabled: !has || ro}, b.confirmDelete},
+		{MenuItem{Label: i18n.T("dirv.openDir"), Accelerator: accelerator("open"), Disabled: !has || !e.IsDir}, b.openEntry},
+		{MenuItem{Label: i18n.T("tui.ctx.properties"), Accelerator: accelerator("properties"), Disabled: !has}, b.showProperties},
+		{MenuItem{Label: i18n.T("menu.rename") + glyphEllipsis, Accelerator: accelerator("rename"), Disabled: !has || ro}, b.promptRename},
+		{MenuItem{Label: i18n.T("menu.delete") + glyphEllipsis, Accelerator: accelerator("delete"), Danger: true, Disabled: !has || ro}, b.confirmDelete},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Download" + glyphEllipsis, Accelerator: accelerator("download"), Disabled: !has || e.IsDir}, b.promptDownload},
-		{MenuItem{Label: "Copy", Accelerator: accelerator("copy"), Disabled: !has || !s3}, b.copyMarked},
-		{MenuItem{Label: "Copy URL", Disabled: !has}, b.copyUrls},
-		{MenuItem{Label: "Paste here", Accelerator: accelerator("paste"), Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
+		{MenuItem{Label: i18n.T("transfer.kindDownload") + glyphEllipsis, Accelerator: accelerator("download"), Disabled: !has || e.IsDir}, b.promptDownload},
+		{MenuItem{Label: i18n.T("menu.copy"), Accelerator: accelerator("copy"), Disabled: !has || !s3}, b.copyMarked},
+		{MenuItem{Label: i18n.T("menu.copyUrl"), Disabled: !has}, b.copyUrls},
+		{MenuItem{Label: i18n.T("tui.ctx.pasteHere"), Accelerator: accelerator("paste"), Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Upload" + glyphEllipsis, Accelerator: accelerator("upload"), Disabled: ro}, b.promptUpload},
-		{MenuItem{Label: "New folder" + glyphEllipsis, Accelerator: accelerator("new-folder"), Disabled: ro}, b.promptMkdir},
-		{MenuItem{Label: "Refresh", Accelerator: accelerator("refresh")}, b.reload},
+		{MenuItem{Label: i18n.T("transfer.kindUpload") + glyphEllipsis, Accelerator: accelerator("upload"), Disabled: ro}, b.promptUpload},
+		{MenuItem{Label: i18n.T("tui.ctx.newFolder") + glyphEllipsis, Accelerator: accelerator("new-folder"), Disabled: ro}, b.promptMkdir},
+		{MenuItem{Label: i18n.T("menu.refresh"), Accelerator: accelerator("refresh")}, b.reload},
 	}
 	if mx < 0 || my < 0 {
 		// The keyboard road: the menu opens on the selected row when it
@@ -1283,9 +1386,9 @@ func (b *Browser) openPanelMenu(panel int, mx, my int) {
 		t := b.tasks[b.taskSel]
 		live := t.Status == api.TaskRunning || t.Status == api.TaskQueued
 		b.openMenu([]menuAction{
-			{MenuItem{Label: "Cancel", Accelerator: accelerator("cancel-job"), Danger: true, Disabled: !live}, b.panelCancel},
+			{MenuItem{Label: i18n.T("tasks.cancel"), Accelerator: accelerator("cancel-job"), Danger: true, Disabled: !live}, b.panelCancel},
 			{MenuItem{Separator: true}, nil},
-			{MenuItem{Label: "Clear finished", Accelerator: accelerator("clear-finished")}, b.panelClearFinished},
+			{MenuItem{Label: i18n.T("tui.xfer.clearFinished"), Accelerator: accelerator("clear-finished")}, b.panelClearFinished},
 		}, mx, my)
 		return
 	}
@@ -1293,16 +1396,16 @@ func (b *Browser) openPanelMenu(panel int, mx, my int) {
 	if x == nil {
 		return
 	}
-	label := "Pause"
+	label := i18n.T("transfer.pauseJob")
 	if x.Paused {
-		label = "Resume"
+		label = i18n.T("transfer.resumeJob")
 	}
 	b.openMenu([]menuAction{
 		{MenuItem{Label: label, Accelerator: accelerator("pause-resume"), Disabled: !x.live()}, b.xferPauseResume},
-		{MenuItem{Label: "Cancel", Accelerator: accelerator("cancel-job"), Danger: true, Disabled: !x.live()}, b.panelCancel},
-		{MenuItem{Label: "Retry failed items", Accelerator: accelerator("retry"), Disabled: !x.settledFailed()}, b.xferRetry},
+		{MenuItem{Label: i18n.T("transfer.cancelJob"), Accelerator: accelerator("cancel-job"), Danger: true, Disabled: !x.live()}, b.panelCancel},
+		{MenuItem{Label: i18n.T("transfer.retryFailed"), Accelerator: accelerator("retry"), Disabled: !x.settledFailed()}, b.xferRetry},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Clear finished", Accelerator: accelerator("clear-finished")}, b.panelClearFinished},
+		{MenuItem{Label: i18n.T("tui.xfer.clearFinished"), Accelerator: accelerator("clear-finished")}, b.panelClearFinished},
 	}, mx, my)
 }
 
@@ -1371,7 +1474,7 @@ func (b *Browser) rebuildRail() {
 // it, and the rail says so before the first refusal.
 func roTag(src profile.Source) string {
 	if src.ReadOnly {
-		return " " + glSep + " read-only"
+		return " " + string(glSep) + " " + i18n.T("tui.rail.readOnly")
 	}
 	return ""
 }
@@ -1412,7 +1515,7 @@ func (b *Browser) seatSource(i int) bool {
 	case profile.TypeS3:
 		if err := b.svc.SetViewSource(src.Name); err != nil {
 			b.dialed = false
-			b.fail(fmt.Errorf("source %s: %w", src.Name, err))
+			b.fail(faceRefusal("tui.err.source", "name", src.Name).wrap(err))
 			return false
 		}
 		b.s3 = true
@@ -1440,9 +1543,10 @@ func (b *Browser) crumb() string {
 	sb.WriteString(src.Name)
 	if b.s3 {
 		if b.bucket == "" {
-			sb.WriteString(" " + glCrumb + " buckets")
+			sb.WriteString(" " + glCrumb + " " + i18n.T("buckets"))
 		} else {
-			sb.WriteString(" " + glCrumb + " s3://" + b.bucket)
+			sb.WriteString(" " + glCrumb + " ")
+			sb.WriteString("s3://" + b.bucket)
 			if b.prefix != "" {
 				sb.WriteString("/" + strings.TrimSuffix(b.prefix, "/"))
 			}
@@ -1469,7 +1573,7 @@ func (b *Browser) reload() {
 	seq := b.listSeq
 	b.entries = nil
 	if !b.seated() {
-		b.landListing(listResult{seq: seq, err: errors.New("no source selected")})
+		b.landListing(listResult{seq: seq, err: faceRefusal("tui.err.noSource")})
 		return
 	}
 	src := b.sourceName()
@@ -1670,7 +1774,7 @@ func (b *Browser) onMsg(m AppMsg) {
 				// it replaced — an empty face says how to seat a source
 				b.greetAfter = false
 				if len(b.sources) == 0 {
-					b.flash(b.noSourcesHint(), false)
+					b.greet()
 				}
 			}
 			b.app.MarkDirty() // the status line changed: the frame follows on an idle face too
@@ -1766,7 +1870,7 @@ func (b *Browser) syncXfer(jobs []api.JobInfo) {
 		case api.JobError:
 			x.Err = j.Error
 			if x.Err == "" {
-				x.Err = "failed"
+				x.Err = i18n.T("transfer.stError") // the service named no error: the desktop's own status word, never a bare English leak
 			}
 		case api.JobCanceled:
 			x.Done, x.Cancel = true, true
@@ -1792,10 +1896,11 @@ func (b *Browser) fail(err error) {
 	b.pending = nil
 	b.entries = nil
 	b.applyView()
-	b.flash(string(glCross)+" "+err.Error(), false)
+	b.flash(string(glCross)+" "+faceText(err), false)
 }
 
 func (b *Browser) flash(msg string, ok bool) {
+	b.toastGreet = false
 	// A service string (a refusal, a wrapped error) reaches the frame here:
 	// its own punctuation lands in the seated glyph set with it — and the
 	// raw line stays beside it, so a glyph-set change re-seats a standing
@@ -1915,13 +2020,6 @@ func humanBytes(n int64) string {
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
-func plural(n int) string {
-	if n == 1 {
-		return ""
-	}
-	return "s"
-}
-
 func (b *Browser) sortBy(col int) {
 	if b.sortCol == col {
 		b.sortAsc = !b.sortAsc
@@ -1943,13 +2041,13 @@ func (b *Browser) setFilter(v string) {
 // fold will ever show. An empty view has nothing to mark and says so.
 func (b *Browser) markAll() {
 	if len(b.grid.Rows) == 0 {
-		b.flash("nothing to mark", false)
+		b.flash(i18n.T("tui.mark.nothing"), false)
 		return
 	}
 	for i := range b.grid.Rows {
 		b.grid.Marks[i] = true
 	}
-	b.flash(fmt.Sprintf("marked %d item%s", len(b.grid.Rows), plural(len(b.grid.Rows))), true)
+	b.flash(i18n.N("tui.mark.counted", len(b.grid.Rows)), true)
 	b.app.MarkDirty()
 }
 
@@ -1957,7 +2055,7 @@ func (b *Browser) markAll() {
 // marked go, the unmarked come — and the count after the flip is said.
 func (b *Browser) invertMarks() {
 	if len(b.grid.Rows) == 0 {
-		b.flash("nothing to mark", false)
+		b.flash(i18n.T("tui.mark.nothing"), false)
 		return
 	}
 	n := 0
@@ -1970,10 +2068,10 @@ func (b *Browser) invertMarks() {
 		n++
 	}
 	if n == 0 {
-		b.flash("no marks", true)
+		b.flash(i18n.T("tui.mark.none"), true)
 		return
 	}
-	b.flash(fmt.Sprintf("marked %d item%s", n, plural(n)), true)
+	b.flash(i18n.N("tui.mark.counted", n), true)
 	b.app.MarkDirty()
 }
 
@@ -2033,12 +2131,12 @@ func (b *Browser) up() {
 	if b.s3 {
 		switch {
 		case b.bucket == "":
-			b.flash("already at the account root", false)
+			b.flash(i18n.T("tui.nav.accountRoot"), false)
 			b.reload() // same view — the refusal keeps the fold
 			return
 		case b.prefix == "":
 			if b.seated() && b.sources[b.sel].Bucket != "" {
-				b.flash("at the source root", false)
+				b.flash(i18n.T("tui.nav.sourceRoot"), false)
 				b.reload()
 				return
 			}
@@ -2053,7 +2151,7 @@ func (b *Browser) up() {
 		}
 	} else {
 		if b.prefix == "/" || b.prefix == "" {
-			b.flash("at the source root", false)
+			b.flash(i18n.T("tui.nav.sourceRoot"), false)
 			return
 		}
 		b.prefix = cleanRemote(path.Dir(strings.TrimSuffix(b.prefix, "/")))
@@ -2128,7 +2226,7 @@ func (b *Browser) remotePath(e listing.Entry) string {
 func (b *Browser) runVerb(okMsg string, fn func() error) {
 	b.app.Go(fn, func(err error) {
 		if err != nil {
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 		} else {
 			b.flash(string(glCheck)+" "+okMsg, true)
 		}
@@ -2139,27 +2237,27 @@ func (b *Browser) runVerb(okMsg string, fn func() error) {
 }
 
 func (b *Browser) promptMkdir() {
-	if b.refuseReadOnly("new folder") {
+	if b.refuseReadOnly(i18n.T("tui.verb.newFolder")) {
 		return
 	}
-	b.promptInput("New folder", "folder name", "", func(name string) { b.mkdirAt(name) })
+	b.promptInput(i18n.T("tui.ctx.newFolder"), i18n.T("tui.mkdir.label"), "", func(name string) { b.mkdirAt(name) })
 }
 
 func (b *Browser) mkdirAt(name string) {
 	if !b.seated() {
-		b.flash("no source selected", false)
+		b.flash(i18n.T("tui.err.noSource"), false)
 		return
 	}
 	if b.s3 && b.bucket == "" {
-		b.flash("pick a bucket first", false)
+		b.flash(i18n.T("tui.err.noBucket"), false)
 		return
 	}
-	if b.refuseReadOnly("new folder") {
+	if b.refuseReadOnly(i18n.T("tui.verb.newFolder")) {
 		return
 	}
 	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
 	dir := cleanRemote(joinKey(strings.TrimPrefix(prefix, "/"), name))
-	b.runVerb("folder "+name+" created", func() error {
+	b.runVerb(i18n.T("tui.mkdir.done", "name", name), func() error {
 		if isS3 {
 			return b.svc.SourceCreateFolder(src, bucket, prefix, name)
 		}
@@ -2170,25 +2268,25 @@ func (b *Browser) mkdirAt(name string) {
 func (b *Browser) promptRename() {
 	e := b.selected()
 	if e == nil {
-		b.flash("nothing selected", false)
+		b.flash(i18n.T("tui.err.nothingSelected"), false)
 		return
 	}
-	if b.refuseReadOnly("rename") {
+	if b.refuseReadOnly(i18n.T("tui.verb.rename")) {
 		return
 	}
-	b.promptInput("Rename", "new name", e.Name, func(name string) { b.renameEntry(*e, name) })
+	b.promptInput(i18n.T("menu.rename"), i18n.T("tui.rename.label"), e.Name, func(name string) { b.renameEntry(*e, name) })
 }
 
 func (b *Browser) renameEntry(e listing.Entry, name string) {
 	if !b.seated() {
-		b.flash("no source selected", false)
+		b.flash(i18n.T("tui.err.noSource"), false)
 		return
 	}
 	if b.s3 && b.bucket == "" {
-		b.flash("pick a bucket first", false)
+		b.flash(i18n.T("tui.err.noBucket"), false)
 		return
 	}
-	if b.refuseReadOnly("rename") {
+	if b.refuseReadOnly(i18n.T("tui.verb.rename")) {
 		return
 	}
 	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
@@ -2197,7 +2295,7 @@ func (b *Browser) renameEntry(e listing.Entry, name string) {
 		oldKey += "/"
 	}
 	rp := b.remotePath(e)
-	b.runVerb("renamed to "+name, func() error {
+	b.runVerb(i18n.T("tui.rename.done", "name", name), func() error {
 		if isS3 {
 			return b.svc.SourceRenameObject(src, bucket, oldKey, name)
 		}
@@ -2215,44 +2313,44 @@ func (b *Browser) renameEntry(e listing.Entry, name string) {
 func (b *Browser) confirmDelete() {
 	ents := b.selectedEntries()
 	if len(ents) == 0 {
-		b.flash("nothing selected", false)
+		b.flash(i18n.T("tui.err.nothingSelected"), false)
 		return
 	}
 	if b.s3 && b.bucket == "" {
-		b.flash("pick a bucket first", false)
+		b.flash(i18n.T("tui.err.noBucket"), false)
 		return
 	}
-	if b.refuseReadOnly("delete") {
+	if b.refuseReadOnly(i18n.T("tui.verb.delete")) {
 		return
 	}
-	ask := &deleteAsk{ents: ents, ti: &TextInput{Placeholder: `type "delete"`, Focused: true}}
+	ask := &deleteAsk{ents: ents, ti: &TextInput{Placeholder: i18n.T("tui.delete.typePlaceholder"), Focused: true}}
 	shown := min(len(ents), 3)
 	d := &Dialog{
-		Title:  "Delete",
+		Title:  i18n.T("delw.title"),
 		Width:  64,
 		Height: 7 + shown + boolInt(len(ents) > shown),
 		Data:   ask,
 		Content: func(s *Screen, x, y, w, _ int) {
-			s.Text(x, y+1, truncateFits(fmt.Sprintf("Delete %d item(s)? This cannot be undone.", len(ents)), w), stPlain())
+			s.Text(x, y+1, truncateFits(i18n.N("tui.delete.question", len(ents)), w), stPlain())
 			for i := range shown {
 				// a neutral bullet: the cross glyph is the error mark, and a
 				// victim list reading like failures invites the wrong glance
 				s.Text(x, y+2+i, truncateFits("  "+string(glDot)+" "+ents[i].Name, w), stDanger())
 			}
 			if len(ents) > shown {
-				s.Text(x, y+2+shown, fmt.Sprintf("  %s and %d more", string(glyphEllipsis), len(ents)-shown), stDim())
+				s.Text(x, y+2+shown, "  "+string(glyphEllipsis)+" "+i18n.N("tui.delete.more", len(ents)-shown), stDim())
 			}
 			yy := y + 3 + shown
 			switch {
 			case ask.err != "":
 				s.Text(x, yy, truncateFits(string(glCross)+" "+ask.err, w), stWarn())
 			case !ask.ready:
-				s.Text(x, yy, "counting"+glyphEllipsis, stDim())
+				s.Text(x, yy, i18n.T("tasks.counting")+glyphEllipsis, stDim())
 			default:
 				s.Text(x, yy, truncateFits(ask.preview, w), stWarn())
 			}
 			if ask.escalate {
-				s.Text(x, yy+2, `Type "delete" to confirm:`, stDanger())
+				s.Text(x, yy+2, i18n.T("delw.typeWord", "word", "delete"), stDanger())
 				ask.ti.SetRect(x, yy+3, w, 1)
 				ask.ti.Draw(s)
 			}
@@ -2264,8 +2362,8 @@ func (b *Browser) confirmDelete() {
 			return false
 		},
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: func() { b.app.PopModal() }},
-			{Label: "Delete", Style: Style{Fg: theme.Danger}, Action: func() {
+			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
+			{Label: i18n.T("delw.go"), Style: Style{Fg: theme.Danger}, Action: func() {
 				if !ask.ready || ask.err != "" {
 					return // unarmed: no count, no delete
 				}
@@ -2305,8 +2403,8 @@ func (b *Browser) confirmDelete() {
 			// threshold must be legible as a count (51 objects behind one
 			// folder row), not inferred from "1 folder".
 			return deletePreview{
-				line: fmt.Sprintf("%d item(s) %s %d object(s), %d folder(s) %s %s",
-					p.Count, sep, p.Objects, p.Folders, dash, humanBytes(p.Bytes)),
+				line: i18n.N("tui.delete.previewItems", int(p.Count), "sep", sep,
+					"objects", i18n.N("tui.delete.objects", p.Objects), "folders", i18n.N("tui.delete.folders", p.Folders), "dash", dash, "size", humanBytes(p.Bytes)),
 				escalate: p.RequiresL2,
 			}, nil
 		}
@@ -2314,9 +2412,10 @@ func (b *Browser) confirmDelete() {
 		if err != nil {
 			return deletePreview{}, err
 		}
-		line := fmt.Sprintf("%d file(s), %d folder(s) %s %s", p.Files, p.Folders, dash, humanBytes(p.Bytes))
+		line := i18n.T("tui.delete.previewRemote", "files", i18n.N("tui.delete.files", int(p.Files)), "folders", i18n.N("tui.delete.folders", int(p.Folders)),
+			"dash", dash, "size", humanBytes(p.Bytes))
 		if len(p.Errors) > 0 {
-			line += " " + sep + " " + fmt.Sprintf("%d path(s) unreadable", len(p.Errors))
+			line += " " + sep + " " + i18n.N("tui.delete.unreadable", len(p.Errors))
 		}
 		return deletePreview{line: line, escalate: p.RequiresL2}, nil
 	}, func(p deletePreview, err error) {
@@ -2353,7 +2452,7 @@ func (b *Browser) deleteEntries(ents []listing.Entry, force bool) {
 			keys[i] = b.remotePath(e)
 		}
 	}
-	b.runVerb("deleted", func() error {
+	b.runVerb(i18n.T("dirv.deleted"), func() error {
 		if isS3 {
 			_, err := b.svc.SourceDeleteSelection(src, bucket, keys, force)
 			return err
@@ -2388,18 +2487,18 @@ func (b *Browser) startJob(label string, start func() (string, error)) *xferRow 
 
 func (b *Browser) promptUpload() {
 	if !b.seated() {
-		b.flash("no source selected", false)
+		b.flash(i18n.T("tui.err.noSource"), false)
 		return
 	}
 	if b.s3 && b.bucket == "" {
-		b.flash("pick a bucket first", false)
+		b.flash(i18n.T("tui.err.noBucket"), false)
 		return
 	}
-	if b.refuseReadOnly("upload") {
+	if b.refuseReadOnly(i18n.T("tui.verb.upload")) {
 		return
 	}
 	cwd, _ := os.Getwd()
-	b.promptInput("Upload", "local file path", cwd+string(os.PathSeparator), func(p string) { b.upload(p) })
+	b.promptInput(i18n.T("transfer.kindUpload"), i18n.T("tui.upload.label"), cwd+string(os.PathSeparator), func(p string) { b.upload(p) })
 }
 
 // uploadDest is where the u verb lands: the seated bucket/prefix, or
@@ -2417,7 +2516,7 @@ func (b *Browser) uploadDest() api.XferDest {
 // to the whole-transfer question, and a pre-check that failed for a real
 // reason names it — nothing is ever written silently over a collision.
 func (b *Browser) upload(p string) {
-	if b.refuseReadOnly("upload") {
+	if b.refuseReadOnly(i18n.T("tui.verb.upload")) {
 		return // the seat may have moved while the prompt was open
 	}
 	// A conflict preset from Settings (overwrite / skip / rename) is the
@@ -2432,9 +2531,9 @@ func (b *Browser) upload(p string) {
 	}, func(cs []api.ConflictInfo, err error) {
 		switch {
 		case errors.Is(err, api.ErrConflictTooManyFiles), errors.Is(err, api.ErrConflictTooManyRows):
-			b.promptConflict("upload", func(policy string) { b.startUpload(p, policy, nil) })
+			b.promptConflict(i18n.T("transfer.kindUpload"), b.uploadDest().Dir, func(policy string) { b.startUpload(p, policy, nil) })
 		case err != nil:
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 		case len(cs) > 0:
 			b.promptConflicts(cs, func(_ string, decisions map[string]string) { b.startUpload(p, api.PolicyOverwrite, decisions) })
 		default:
@@ -2462,11 +2561,11 @@ func (b *Browser) promptDownload() {
 		}
 	}
 	if len(files) == 0 {
-		b.flash("select a file to download", false)
+		b.flash(i18n.T("tui.download.noFile"), false)
 		return
 	}
 	cwd, _ := os.Getwd()
-	b.promptInput("Download", "local directory", cwd, func(dir string) { b.download(files, dir) })
+	b.promptInput(i18n.T("transfer.kindDownload"), i18n.T("tui.download.label"), cwd, func(dir string) { b.download(files, dir) })
 }
 
 // downloadItems shapes the selection the way each engine's verb takes
@@ -2503,9 +2602,9 @@ func (b *Browser) download(ents []listing.Entry, dir string) {
 	}, func(cs []api.ConflictInfo, err error) {
 		switch {
 		case errors.Is(err, api.ErrConflictTooManyFiles), errors.Is(err, api.ErrConflictTooManyRows):
-			b.promptConflict("download", func(policy string) { b.startDownload(ents, dir, policy, nil) })
+			b.promptConflict(i18n.T("transfer.kindDownload"), i18n.T("tui.conflict.theLocalFolder"), func(policy string) { b.startDownload(ents, dir, policy, nil) })
 		case err != nil:
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 		case len(cs) > 0:
 			b.promptConflicts(cs, func(_ string, decisions map[string]string) {
 				b.startDownload(ents, dir, api.PolicyOverwrite, decisions)
@@ -2537,27 +2636,40 @@ func (b *Browser) startDownload(ents []listing.Entry, dir, policy string, decisi
 // dialog): asked only when the per-file pre-check could not run — too
 // many files to plan-and-probe. Cancel is the safe default; Skip keeps
 // the occupants, Overwrite replaces them, Rename keeps both.
-func (b *Browser) promptConflict(kind string, onPolicy func(string)) {
-	target := "the destination"
-	switch kind {
-	case "upload":
-		target = b.uploadDest().Dir
-	case "download":
-		target = "the local folder"
+func (b *Browser) promptConflict(kind, target string, onPolicy func(string)) {
+	if target == "" {
+		target = i18n.T("tui.conflict.theDestination")
+	}
+	body := func(w int) []textLine { // the two sentences wrap to the box, never cut
+		var rows []textLine
+		for _, l := range wrapText(i18n.T("tui.conflict.notPrechecked"), w) {
+			rows = append(rows, textLine{text: l, st: stWarn()})
+		}
+		for _, l := range wrapText(i18n.T("tui.conflict.hint"), w) {
+			rows = append(rows, textLine{text: l, st: stDim()})
+		}
+		return rows
 	}
 	d := &Dialog{
-		Title:  fmt.Sprintf("%s %s %s", kind, glDash, target),
+		Title:  i18n.T("transfer.classicTitle", "kind", kind, "target", target),
 		Width:  64,
 		Height: 8,
-		Content: func(s *Screen, x, y, w, _ int) {
-			s.Text(x, y+1, truncateFits("The destination could not be pre-checked (too many files).", w), stWarn())
-			s.Text(x, y+2, "Skip keeps what exists, Overwrite replaces it, Rename keeps both.", stDim())
+		Measure: func(availW, _ int) (int, int) {
+			return 64, len(body(min(64, max(availW-4, 20))-2)) + 6
+		},
+		Content: func(s *Screen, x, y, w, h int) {
+			for i, l := range body(w) {
+				if i >= h {
+					break
+				}
+				s.Text(x, y+i, l.text, l.st)
+			}
 		},
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: func() { b.app.PopModal() }},
-			{Label: "Skip", Action: func() { b.app.PopModal(); onPolicy(api.PolicySkip) }},
-			{Label: "Overwrite", Style: Style{Fg: theme.Danger}, Action: func() { b.app.PopModal(); onPolicy(api.PolicyOverwrite) }},
-			{Label: "Rename", Action: func() { b.app.PopModal(); onPolicy(api.PolicyRename) }},
+			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
+			{Label: i18n.T("transfer.skip"), Action: func() { b.app.PopModal(); onPolicy(api.PolicySkip) }},
+			{Label: i18n.T("transfer.overwrite"), Style: Style{Fg: theme.Danger}, Action: func() { b.app.PopModal(); onPolicy(api.PolicyOverwrite) }},
+			{Label: i18n.T("transfer.rename"), Action: func() { b.app.PopModal(); onPolicy(api.PolicyRename) }},
 		},
 		OnCancel: func() { b.app.PopModal() },
 	}
@@ -2594,20 +2706,23 @@ func (b *Browser) promptConflicts(cs []api.ConflictInfo, onDecide func(policy st
 		ask.actions[i], ask.checked[i] = api.PolicyOverwrite, true
 	}
 	d := &Dialog{
-		Title:  fmt.Sprintf("%d file(s) already exist at the destination", len(cs)),
+		Title:  i18n.T("transfer.conflictTitle", "n", len(cs)),
 		Width:  86,
 		Height: conflictRows + 13,
 		Data:   ask,
 		Content: func(s *Screen, x, y, w, h int) {
-			s.Text(x, y+1, "These files already exist at the destination. Choose an action per file,", stWarn())
-			s.Text(x, y+2, "or check rows and apply one action to all of them.", stWarn())
-			s.Text(x, y+3, truncateFits("o/s/r: cursor row's action "+glSep+" O/S/R: checked rows "+glSep+" Space: check "+glSep+" a: all "+glSep+" "+string(glUp)+"/"+string(glDown)+": move", w), stDim())
+			intro := wrapText(i18n.T("transfer.conflictIntro"), w)
+			s.Text(x, y+1, intro[0], stWarn())
+			if len(intro) > 1 {
+				s.Text(x, y+2, intro[1], stWarn())
+			}
+			s.Text(x, y+3, truncateFits(i18n.T("tui.conflict.keysHint", "sep", string(glSep), "up", string(glUp), "down", string(glDown)), w), stDim())
 			hy := y + 5
 			s.Text(x, hy, "[x]", stDim())
-			s.Text(x+5, hy, "File", stDim())
-			s.Text(x+conflictNameW+5, hy, "Source", stDim())
-			s.Text(x+conflictNameW+conflictSideW+6, hy, "Destination", stDim())
-			s.Text(x+conflictNameW+2*conflictSideW+7, hy, "Action", stDim())
+			s.Text(x+5, hy, i18n.T("transfer.file"), stDim())
+			s.Text(x+conflictNameW+5, hy, i18n.T("transfer.source"), stDim())
+			s.Text(x+conflictNameW+conflictSideW+6, hy, i18n.T("transfer.destination"), stDim())
+			s.Text(x+conflictNameW+2*conflictSideW+7, hy, i18n.T("tui.conflict.action"), stDim())
 			s.HLine(x, hy+1, w, glHoriz, Style{Fg: theme.Border})
 			ask.off = clampWindow(ask.off, ask.sel, len(ask.cs), conflictRows)
 			for vi := range min(conflictRows, len(ask.cs)-ask.off) {
@@ -2636,7 +2751,7 @@ func (b *Browser) promptConflicts(cs []api.ConflictInfo, onDecide func(policy st
 						ast = Style{Bg: theme.SelBg, Fg: theme.Danger}
 					}
 				}
-				s.Text(x+conflictNameW+2*conflictSideW+7, yy, truncateFits(ask.actions[ri], w-conflictNameW-2*conflictSideW-7), ast)
+				s.Text(x+conflictNameW+2*conflictSideW+7, yy, truncateFits(conflictLabel(ask.actions[ri]), w-conflictNameW-2*conflictSideW-7), ast)
 			}
 			s.Text(x, hy+2+conflictRows+1, conflictSummary(ask.actions), stPlain())
 		},
@@ -2700,8 +2815,8 @@ func (b *Browser) promptConflicts(cs []api.ConflictInfo, onDecide func(policy st
 			return false
 		},
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: func() { b.app.PopModal() }},
-			{Label: "Start", Style: Style{Fg: theme.Accent}, Action: func() {
+			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
+			{Label: i18n.T("transfer.start"), Style: Style{Fg: theme.Accent}, Action: func() {
 				decisions := make(map[string]string, len(ask.cs))
 				for i, cf := range ask.cs {
 					decisions[cf.DecisionKey] = ask.actions[i]
@@ -2721,6 +2836,18 @@ const (
 	conflictNameW = 28
 	conflictSideW = 20
 )
+
+// conflictLabel is a policy's word on the dialog (the desktop's own
+// labels: Overwrite, Skip, Rename).
+func conflictLabel(policy string) string {
+	switch policy {
+	case api.PolicySkip:
+		return i18n.T("transfer.skip")
+	case api.PolicyRename:
+		return i18n.T("transfer.rename")
+	}
+	return i18n.T("transfer.overwrite")
+}
 
 // conflictAction maps the dialog's key to a policy.
 func conflictAction(r rune) string {
@@ -2750,7 +2877,10 @@ func conflictSummary(actions []string) string {
 	for _, a := range actions {
 		n[a]++
 	}
-	return fmt.Sprintf("%d overwrite %s %d skip %s %d rename", n[api.PolicyOverwrite], glSep, n[api.PolicySkip], glSep, n[api.PolicyRename])
+	return i18n.T("tui.conflict.summary", "sep", string(glSep),
+		"ow", n[api.PolicyOverwrite], "owLabel", conflictLabel(api.PolicyOverwrite),
+		"skip", n[api.PolicySkip], "skipLabel", conflictLabel(api.PolicySkip),
+		"rename", n[api.PolicyRename], "renameLabel", conflictLabel(api.PolicyRename))
 }
 
 func (b *Browser) beginXfer(x *xferRow) {
@@ -2765,12 +2895,12 @@ func (b *Browser) beginXfer(x *xferRow) {
 
 func (b *Browser) copyMarked() {
 	if !b.s3 || b.bucket == "" {
-		b.flash("copy needs an S3 bucket", false)
+		b.flash(i18n.T("tui.copy.needsBucket"), false)
 		return
 	}
 	ents := b.selectedEntries()
 	if len(ents) == 0 {
-		b.flash("nothing selected", false)
+		b.flash(i18n.T("tui.err.nothingSelected"), false)
 		return
 	}
 	b.clip = b.clip[:0]
@@ -2788,7 +2918,7 @@ func (b *Browser) copyMarked() {
 		}
 		b.clip = append(b.clip, clipEntry{bucket: b.bucket, key: k, name: e.Name})
 	}
-	b.flash(fmt.Sprintf("copied %d "+glDash+" v pastes into this folder", len(b.clip)), true)
+	b.flash(i18n.T("tui.copy.copied", "n", len(b.clip), "dash", string(glDash)), true)
 }
 
 // pasteInto copies the clipboard's objects into the seated bucket/prefix
@@ -2797,14 +2927,14 @@ func (b *Browser) copyMarked() {
 // and its decisions ride CopySelection per destination key.
 func (b *Browser) pasteInto() {
 	if len(b.clip) == 0 {
-		b.flash("nothing copied", false)
+		b.flash(i18n.T("tui.paste.nothingCopied"), false)
 		return
 	}
 	if !b.s3 || b.bucket == "" {
-		b.flash("paste needs an S3 bucket", false)
+		b.flash(i18n.T("tui.paste.needsBucket"), false)
 		return
 	}
-	if b.refuseReadOnly("paste") {
+	if b.refuseReadOnly(i18n.T("tui.verb.paste")) {
 		return
 	}
 	// The desktop's two refusals: a same-folder paste is a no-op (it
@@ -2812,7 +2942,7 @@ func (b *Browser) pasteInto() {
 	// its own subtree (Explorer rules — intoItself's grammar).
 	normP := func(s string) string { return strings.TrimRight(strings.ReplaceAll(s, "\\", "/"), "/") }
 	if b.clip[0].bucket == b.bucket && normP(b.clipDir) == normP(b.prefix) {
-		b.flash("Source and destination are the same", false)
+		b.flash(i18n.T("tui.paste.sameFolder"), false)
 		return
 	}
 	d := normP(b.prefix)
@@ -2822,7 +2952,7 @@ func (b *Browser) pasteInto() {
 		}
 		p := normP(c.key)
 		if d == p || strings.HasPrefix(d+"/", p+"/") {
-			b.flash("A folder cannot be moved or copied into itself", false)
+			b.flash(i18n.T("tui.paste.intoItself"), false)
 			return
 		}
 	}
@@ -2844,9 +2974,9 @@ func (b *Browser) pasteInto() {
 	}, func(cs []api.ConflictInfo, err error) {
 		switch {
 		case errors.Is(err, api.ErrConflictTooManyFiles), errors.Is(err, api.ErrConflictTooManyRows):
-			b.promptConflict("paste", func(policy string) { b.runPaste(srcBucket, keys, dstBucket, dstPrefix, policy, nil) })
+			b.promptConflict(i18n.T("transfer.kindTransfer"), "", func(policy string) { b.runPaste(srcBucket, keys, dstBucket, dstPrefix, policy, nil) })
 		case err != nil:
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 		case len(cs) > 0:
 			b.promptConflicts(cs, func(_ string, decisions map[string]string) {
 				b.runPaste(srcBucket, keys, dstBucket, dstPrefix, api.PolicyOverwrite, decisions)
@@ -2868,9 +2998,9 @@ func (b *Browser) runPaste(srcBucket string, keys []string, dstBucket, dstPrefix
 			return
 		}
 		n := res.Copied + res.Moved
-		msg := fmt.Sprintf("pasted %d item(s)", n)
+		msg := i18n.N("tui.paste.done", n)
 		if res.Skipped > 0 || len(res.Errors) > 0 {
-			msg += fmt.Sprintf(" %s %d skipped, %d failed", glDash, res.Skipped, len(res.Errors))
+			msg += " " + i18n.T("tui.paste.partial", "dash", string(glDash), "skipped", res.Skipped, "failed", len(res.Errors))
 			b.flash(string(glCross)+" "+msg, false)
 		} else {
 			b.flash(string(glCheck)+" "+msg, true)
@@ -2884,22 +3014,26 @@ func (b *Browser) runPaste(srcBucket string, keys []string, dstBucket, dstPrefix
 func (b *Browser) showProperties() {
 	pe := b.selected()
 	if pe == nil {
-		b.flash("nothing selected", false)
+		b.flash(i18n.T("tui.err.nothingSelected"), false)
 		return
 	}
 	e := *pe
+	kind := i18n.T("type.file")
+	if e.IsDir {
+		kind = i18n.T("type.folder")
+	}
 	rows := [][2]string{
-		{"Name", e.Name},
-		{"Kind", map[bool]string{true: "folder", false: "file"}[e.IsDir]},
-		{"Size", fmt.Sprintf("%s (%d bytes)", humanBytes(e.Size), e.Size)},
-		{"Modified", b.timeCell(e)},
-		{"Storage class", e.StorageClass},
-		{"ETag", e.ETag},
-		{"Mode", e.Mode},
-		{"Where", b.crumb()},
+		{i18n.T("name"), e.Name},
+		{i18n.T("search.kind"), kind},
+		{i18n.T("size"), i18n.T("tui.props.bytes", "size", humanBytes(e.Size), "n", e.Size)},
+		{i18n.T("tui.col.modified"), b.timeCell(e)},
+		{i18n.T("class"), e.StorageClass},
+		{i18n.T("col.etag"), e.ETag},
+		{i18n.T("col.mode"), e.Mode},
+		{i18n.T("tui.props.where"), b.crumb()},
 	}
 	d := &Dialog{
-		Title:  "Properties",
+		Title:  i18n.T("tui.ctx.properties"),
 		Width:  60,
 		Height: 12,
 		Content: func(s *Screen, x, y, w, _ int) {
@@ -2913,7 +3047,7 @@ func (b *Browser) showProperties() {
 				yy++
 			}
 		},
-		Buttons:  []DialogButton{{Label: "Close", Action: func() { b.app.PopModal() }}},
+		Buttons:  []DialogButton{{Label: i18n.T("tui.btn.close"), Action: func() { b.app.PopModal() }}},
 		OnCancel: func() { b.app.PopModal() },
 	}
 	b.app.PushModal(d)
@@ -2935,10 +3069,10 @@ func (b *Browser) showProperties() {
 			}
 			var out [][2]string
 			if st.ContentType != "" {
-				out = append(out, [2]string{"Content type", st.ContentType})
+				out = append(out, [2]string{i18n.T("tui.props.contentType"), st.ContentType})
 			}
 			if st.SSE != "" {
-				out = append(out, [2]string{"Encryption", st.SSE})
+				out = append(out, [2]string{i18n.T("tui.props.encryption"), st.SSE})
 			}
 			return out, nil
 		}
@@ -2949,7 +3083,7 @@ func (b *Browser) showProperties() {
 		if st.Mode == "" || st.Mode == e.Mode {
 			return nil, nil
 		}
-		return [][2]string{{"Mode", st.Mode}}, nil
+		return [][2]string{{i18n.T("col.mode"), st.Mode}}, nil
 	}, func(extra [][2]string, err error) {
 		if err != nil || b.app.TopModal() != d {
 			return
@@ -2995,7 +3129,7 @@ func (b *Browser) promptInput(title, label, initial string, apply func(string)) 
 			return ti.HandleKey(k)
 		},
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: func() { b.app.PopModal() }},
+			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
 			{Label: title, Action: func() { commit() }},
 		},
 		OnCancel: func() { b.app.PopModal() },
@@ -3053,7 +3187,7 @@ func (b *Browser) navigate(target string) {
 		scheme, rest := target[:i], target[i+3:]
 		if scheme == "s3" {
 			if !b.s3 {
-				b.flash("the current source is not S3 — pick one first", false)
+				b.flash(i18n.T("tui.cd.notS3"), false)
 				return
 			}
 			bk, p, _ := strings.Cut(rest, "/")
@@ -3077,7 +3211,7 @@ func (b *Browser) navigate(target string) {
 				return
 			}
 		}
-		b.flash("unknown source: "+scheme, false)
+		b.flash(i18n.T("tui.cmd.unknownSource", "name", scheme), false)
 		return
 	}
 	if b.s3 && b.bucket != "" {

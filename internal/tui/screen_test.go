@@ -19,6 +19,51 @@ func TestSetCellWideClaimsNeighbor(t *testing.T) {
 	}
 }
 
+// A write over one half of a wide rune takes the rune whole: the lead
+// goes when the write lands on its continuation, the continuation goes
+// when the write replaces the lead, and a wide write over a wide rune's
+// lead clears the orphaned continuation — the grid never holds a wide
+// rune under a narrower cell (the terminal would shift the rest of the
+// row: a menu opened over a CJK listing).
+func TestSetCellWideRuneUnderWriteGoesWhole(t *testing.T) {
+	blank := func(c Cell) bool { return c.R == ' ' && c.W == 1 }
+	s := NewScreen(12, 1, &bytes.Buffer{})
+	s.Text(0, 0, "a中b", Style{})
+	s.SetCell(2, 0, 'x', Style{}) // on the continuation
+	if c := s.Cell(1, 0); !blank(c) {
+		t.Fatalf("the lead under a write on its continuation must go blank, got %q W%d", c.R, c.W)
+	}
+	if c := s.Cell(2, 0); c.R != 'x' || c.W != 1 {
+		t.Fatalf("the write: want x W1, got %q W%d", c.R, c.W)
+	}
+	if c := s.Cell(3, 0); c.R != 'b' || c.W != 1 {
+		t.Fatalf("the neighbour after: want b, got %q W%d", c.R, c.W)
+	}
+
+	s = NewScreen(12, 1, &bytes.Buffer{})
+	s.Text(0, 0, "a中b", Style{})
+	s.SetCell(1, 0, 'x', Style{}) // on the lead
+	if c := s.Cell(1, 0); c.R != 'x' || c.W != 1 {
+		t.Fatalf("the write on the lead: want x W1, got %q W%d", c.R, c.W)
+	}
+	if c := s.Cell(2, 0); !blank(c) {
+		t.Fatalf("the continuation under a write on the lead must go blank, got %q W%d", c.R, c.W)
+	}
+
+	s = NewScreen(12, 1, &bytes.Buffer{})
+	s.Text(0, 0, "a中中b", Style{})
+	s.SetCell(2, 0, '日', Style{}) // a wide write over the second wide rune's lead
+	if c := s.Cell(3, 0); c.R != 0 || c.W != 0 {
+		t.Fatalf("the wide write's own continuation: want R0 W0, got %q W%d", c.R, c.W)
+	}
+	if c := s.Cell(4, 0); !blank(c) {
+		t.Fatalf("the orphaned continuation must go blank, got %q W%d", c.R, c.W)
+	}
+	if c := s.Cell(5, 0); c.R != 'b' || c.W != 1 {
+		t.Fatalf("the neighbour after: want b, got %q W%d", c.R, c.W)
+	}
+}
+
 func TestSetCellWideAtEdgeDegrades(t *testing.T) {
 	s := NewScreen(10, 1, &bytes.Buffer{})
 	s.SetCell(9, 0, '中', Style{})

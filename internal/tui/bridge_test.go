@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MikkoP88/s3-bucket-browser/internal/apitest"
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/listing"
 )
@@ -71,7 +72,7 @@ func TestSyncXferLaws(t *testing.T) {
 	if !four.Done || !four.Cancel || four.Err != "" {
 		t.Fatalf("a canceled job lands canceled, not failed: %+v", four)
 	}
-	if five.Err != "failed" {
+	if five.Err != i18n.En("transfer.stError") {
 		t.Fatalf("an error with no message still names itself: %+v", five)
 	}
 	if !b.reloadWanted {

@@ -340,7 +340,7 @@ func TestTransferPanelVerbs(t *testing.T) {
 	if !b.xferOn {
 		t.Fatal("a started transfer must bring its panel up")
 	}
-	if lines := draw(t, app, b); FindText(lines, "Transfers") < 0 || FindText(lines, "slow.bin") < 0 {
+	if lines := draw(t, app, b); FindText(lines, "File transfers") < 0 || FindText(lines, "slow.bin") < 0 {
 		t.Fatalf("transfers panel must paint the live row: %q", lines)
 	}
 
@@ -402,7 +402,7 @@ func TestTransferPanelVerbs(t *testing.T) {
 	if !x.Cancel || !x.settledFailed() {
 		t.Fatalf("the canceled job must settle as canceled: %+v", x)
 	}
-	if strings.TrimSpace(xferTail(x)) != string(glCross)+" canceled" {
+	if strings.TrimSpace(xferTail(x)) != string(glCross)+" Canceled" {
 		t.Fatalf("a canceled row must say so, got %q", xferTail(x))
 	}
 	// Nothing to retry on a row that did not fail: the refusal names it.
@@ -465,7 +465,7 @@ func TestTasksPanelVerbs(t *testing.T) {
 	if !b.taskOn || len(b.tasks) != 1 || b.tasks[0].ID != j.ID {
 		t.Fatalf("F6 must open the tasks panel over the merged list: on=%v tasks=%+v", b.taskOn, b.tasks)
 	}
-	if lines := draw(t, app, b); FindText(lines, "Tasks") < 0 || FindText(lines, "slow.bin") < 0 {
+	if lines := draw(t, app, b); FindText(lines, "Running tasks") < 0 || FindText(lines, "slow.bin") < 0 {
 		t.Fatalf("the tasks panel must paint the running job: %q", lines)
 	}
 	// Tab reaches it (listing → rail → transfers → tasks).
@@ -504,7 +504,7 @@ func TestTasksPanelVerbs(t *testing.T) {
 	if i := taskIndex(b.tasks, j.ID); i >= 0 {
 		b.taskSel = i
 	}
-	if lines := draw(t, app, b); FindText(lines, string(glCross)+" canceled") < 0 {
+	if lines := draw(t, app, b); FindText(lines, string(glCross)+" Canceled") < 0 {
 		t.Fatalf("a canceled task row must say so: %q", lines)
 	}
 	// x on a settled row refuses; C clears the finished rows (both

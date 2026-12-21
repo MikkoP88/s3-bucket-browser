@@ -1,6 +1,9 @@
 package tui
 
-import "github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
+import (
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
+	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
+)
 
 // ── the navigation history ─────────────────────────────────────────────────
 //
@@ -99,11 +102,11 @@ func (b *Browser) goHist(d int) {
 	for {
 		at := b.histAt + d
 		if at < 0 {
-			b.flash("already at the first location", false)
+			b.flash(i18n.T("tui.hist.first"), false)
 			return
 		}
 		if at >= len(b.hist) {
-			b.flash("already at the latest location", false)
+			b.flash(i18n.T("tui.hist.last"), false)
 			return
 		}
 		e := b.hist[at]

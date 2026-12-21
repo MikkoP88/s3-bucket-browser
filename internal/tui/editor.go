@@ -1,11 +1,12 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 )
 
 // The edit handoff. The desktop face opens the staged file with the OS
@@ -20,7 +21,7 @@ import (
 // errChooseAppDesktopOnly answers the "Open with…" variant of Edit: an
 // application chooser is a desktop gesture; the terminal face's editor
 // is the one the environment names.
-var errChooseAppDesktopOnly = errors.New("the application chooser is a desktop-only action — set $EDITOR instead")
+var errChooseAppDesktopOnly = faceRefusal("tui.edit.chooserDesktopOnly")
 
 // launchEditor seats as api.SetEditorLauncher: the service calls it on a
 // worker goroutine for every edit session (new or refocused), and the
@@ -53,7 +54,7 @@ func runEditor(path string) error {
 	name, args := editorCommand()
 	exe, err := exec.LookPath(name)
 	if err != nil {
-		return fmt.Errorf("editor %q not found (set $EDITOR): %w", name, err)
+		return fmt.Errorf("%s: %w", i18n.T("tui.edit.notFound", "name", name), err)
 	}
 	cmd := exec.Command(exe, append(args, path)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

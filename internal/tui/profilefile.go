@@ -1,11 +1,11 @@
 package tui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
 
@@ -32,14 +32,14 @@ func (b *Browser) pfMarker() string {
 	case b.pf.Open:
 		name := b.pf.Name
 		if name == "" {
-			name = "profile file"
+			name = i18n.T("tui.pf.unnamed")
 		}
 		if b.pf.Dirty {
-			return "profile: " + name + " " + string(glDot)
+			return i18n.T("tui.pf.marker", "name", name) + " " + string(glDot)
 		}
-		return "profile: " + name
+		return i18n.T("tui.pf.marker", "name", name)
 	case b.pf.SourceCount > 0:
-		return fmt.Sprintf("%s %d unsaved source%s", string(glDot), b.pf.SourceCount, plural(b.pf.SourceCount))
+		return string(glDot) + " " + i18n.N("tui.pf.unsavedSources", b.pf.SourceCount)
 	}
 	return ""
 }
@@ -113,7 +113,7 @@ func (ask *formAsk) start(note string) {
 func (ask *formAsk) land(err error) bool {
 	ask.busy = false
 	if err != nil {
-		ask.setStatus(err.Error(), false)
+		ask.setStatus(faceText(err), false)
 		return false
 	}
 	return true
@@ -129,10 +129,13 @@ func (ask *formAsk) land(err error) bool {
 func (b *Browser) promptForm(title string, width int, okLabel string, build func(f *Form), commit func(f *Form, ask *formAsk) bool) {
 	ask := &formAsk{b: b}
 	f := NewForm()
-	f.LabelW = 22
+	f.LabelW = 22       // the design's column in English; a longer label widens it (the language's longest whole)
 	f.HintW = width - 2 // the dialog's nominal inner width: a hint wraps, never cut
 	ask.form = f
 	build(f)
+	for _, fd := range f.Fields {
+		f.LabelW = max(f.LabelW, StringWidth(fd.Label))
+	}
 	rows := 0
 	for _, fd := range f.Fields {
 		rows += f.rows(fd)
@@ -147,6 +150,7 @@ func (b *Browser) promptForm(title string, width int, okLabel string, build func
 		Width:        width,
 		Height:       rows + 6,
 		Data:         ask,
+		Measure:      ask.measure,
 		OnCancel:     cancel,
 		ContentMouse: func(m MouseEvent) bool { return f.HandleMouse(m) },
 		Content: func(s *Screen, x, y, w, h int) {
@@ -168,7 +172,7 @@ func (b *Browser) promptForm(title string, width int, okLabel string, build func
 			}
 		},
 		Buttons: []DialogButton{
-			{Label: "Cancel", Action: cancel},
+			{Label: i18n.T("dlg.cancel"), Action: cancel},
 			{Label: okLabel, Action: func() {
 				if !ask.busy && commit(f, ask) {
 					b.app.PopModal()
@@ -189,6 +193,16 @@ func (b *Browser) promptForm(title string, width int, okLabel string, build func
 	b.app.PushModal(dlg)
 }
 
+// measure is the form's box for a screen: the nominal width or what the
+// screen gives, the hints wrapped to that width and the status line's
+// rows added — the rows this screen draws are the rows reserved.
+func (ask *formAsk) measure(availW, availH int) (int, int) {
+	w := min(ask.dlg.Width, max(availW-4, 20))
+	ask.form.fitHints(w - 2)
+	ask.rewrap(w - 3)
+	return ask.dlg.Width, ask.form.Rows() + 6 + max(len(ask.lines)-1, 0)
+}
+
 // profileDir is where profile files live by default (the pickers' start).
 func profileDir() string {
 	dir, err := profile.DefaultDir()
@@ -203,24 +217,24 @@ func profileDir() string {
 // would lock every source inside away).
 func (b *Browser) promptProfileNew() {
 	def := "work"
-	b.promptForm("New profile file"+glyphEllipsis, 72, "Create", func(f *Form) {
-		f.Text("Name", def).Hint = "name for this bundle of connections"
-		f.Secret("Password", "", "password (encrypts the file, AES-256-GCM)")
-		f.Secret("Repeat password", "", "repeat password")
+	b.promptForm(i18n.T("pf.new"), 72, i18n.T("tui.pf.create"), func(f *Form) {
+		f.Text(i18n.T("name"), def).Hint = i18n.T("pf.nameLabel")
+		f.Secret(i18n.T("tui.label.password"), "", i18n.T("pf.pwLabel"))
+		f.Secret(i18n.T("pf.pwRepeat"), "", i18n.T("tui.pf.pwRepeatHint"))
 	}, func(f *Form, ask *formAsk) bool {
 		name := strings.TrimSpace(f.Fields[0].Value())
 		pw, pw2 := f.Fields[1].Value(), f.Fields[2].Value()
 		switch {
 		case pw == "":
-			ask.setStatus("A password is required to encrypt the profile file", false)
+			ask.setStatus(i18n.T("tui.pf.pwRequired"), false)
 			f.Focus(f.Fields[1])
 			return false
 		case pw != pw2:
-			ask.setStatus("Passwords do not match", false)
+			ask.setStatus(i18n.T("tui.pf.pwMismatch"), false)
 			f.Focus(f.Fields[2])
 			return false
 		}
-		ask.start("Creating" + glyphEllipsis)
+		ask.start(i18n.T("tui.progress.creating"))
 		goValue(b.app, func() (struct{}, error) {
 			return struct{}{}, b.svc.NewProfileFile(name, pw)
 		}, func(_ struct{}, err error) {
@@ -229,7 +243,7 @@ func (b *Browser) promptProfileNew() {
 				return // the dialog stays: the service's message names what to do first
 			}
 			ask.close()
-			b.flash(string(glCheck)+" Profile file created "+glDash+" add sources, then Save As"+glyphEllipsis, true)
+			b.flash(string(glCheck)+" "+i18n.T("pf.created"), true)
 		})
 		return false
 	})
@@ -244,25 +258,25 @@ func (b *Browser) promptProfileOpen() {
 	if def != "" {
 		def = filepath.Join(def, "profile"+profileFileExt)
 	}
-	b.promptForm("Open profile file"+glyphEllipsis, 72, "Open", func(f *Form) {
-		fd := f.Combo("Path", def, nil)
-		fd.Hint = string(glDown) + " lists the folders and .s3bprofile files beside the typed path; .. walks up"
+	b.promptForm(i18n.T("pf.open"), 72, i18n.T("tui.btn.open"), func(f *Form) {
+		fd := f.Combo(i18n.T("tui.pf.path"), def, nil)
+		fd.Hint = i18n.T("tui.pf.pathHintOpen", "down", string(glDown), "ext", profileFileExt)
 		fd.OnOpen, fd.OnPick = listProfileFiles, pickProfilePath
-		f.Secret("Password", "", "password")
+		f.Secret(i18n.T("tui.label.password"), "", i18n.T("tui.label.passwordPh"))
 	}, func(f *Form, ask *formAsk) bool {
 		p := strings.TrimSpace(f.Fields[0].Value())
 		pw := f.Fields[1].Value()
 		if p == "" {
-			ask.setStatus("the profile file's path is required", false)
+			ask.setStatus(i18n.T("tui.pf.pathRequired"), false)
 			f.Focus(f.Fields[0])
 			return false
 		}
 		if pw == "" {
-			ask.setStatus("a password is required", false)
+			ask.setStatus(i18n.T("tui.pf.pwNeeded"), false)
 			f.Focus(f.Fields[1])
 			return false
 		}
-		ask.start("Opening" + glyphEllipsis)
+		ask.start(i18n.T("tui.progress.opening"))
 		goValue(b.app, func() (struct{}, error) {
 			return struct{}{}, b.svc.OpenProfileFile(p, pw)
 		}, func(_ struct{}, err error) {
@@ -277,7 +291,7 @@ func (b *Browser) promptProfileOpen() {
 			} else {
 				b.reHome()
 			}
-			b.flash(string(glCheck)+" Opened: "+filepath.Base(p), true)
+			b.flash(string(glCheck)+" "+i18n.T("pf.opened")+": "+filepath.Base(p), true)
 		})
 		return false
 	})
@@ -300,11 +314,11 @@ func (b *Browser) saveProfile() {
 		return struct{}{}, b.svc.SaveProfileFile()
 	}, func(_ struct{}, err error) {
 		if err != nil {
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 			return
 		}
 		b.refreshPf()
-		b.flash(string(glCheck)+" Profile file saved", true)
+		b.flash(string(glCheck)+" "+i18n.T("pf.saved"), true)
 	})
 }
 
@@ -317,21 +331,21 @@ func (b *Browser) promptProfileSaveAs() {
 	}
 	name := b.pf.Name
 	if name == "" {
-		name = "profile"
+		name = "profile" // a file name, never shown as a word
 	}
 	def := name + profileFileExt
 	if dir := profileDir(); dir != "" {
 		def = filepath.Join(dir, def)
 	}
-	b.promptForm("Save profile file as"+glyphEllipsis, 72, "Save", func(f *Form) {
-		fd := f.Combo("Path", def, nil)
-		fd.Hint = string(glDown) + " lists the folders beside the typed path; .. walks up"
+	b.promptForm(i18n.T("pf.saveAs"), 72, i18n.T("settings.save"), func(f *Form) {
+		fd := f.Combo(i18n.T("tui.pf.path"), def, nil)
+		fd.Hint = i18n.T("tui.pf.pathHintSaveAs", "down", string(glDown))
 		fd.OnOpen, fd.OnPick = listProfileFiles, pickProfilePath
-		f.Secret("New password", "", "empty keeps the current one")
+		f.Secret(i18n.T("tui.pf.newPw"), "", i18n.T("tui.pf.newPwHint"))
 	}, func(f *Form, ask *formAsk) bool {
 		p := strings.TrimSpace(f.Fields[0].Value())
 		if p == "" {
-			ask.setStatus("the destination path is required", false)
+			ask.setStatus(i18n.T("tui.pf.destRequired"), false)
 			f.Focus(f.Fields[0])
 			return false
 		}
@@ -343,11 +357,11 @@ func (b *Browser) promptProfileSaveAs() {
 			// Session sources becoming a container: there is no current
 			// password to keep, and the refusal is the face's own — before
 			// the service moves anything.
-			ask.setStatus("a password is required to encrypt the profile file", false)
+			ask.setStatus(i18n.T("tui.pf.pwRequired"), false)
 			f.Focus(f.Fields[1])
 			return false
 		}
-		ask.start("Saving" + glyphEllipsis)
+		ask.start(i18n.T("tui.progress.saving"))
 		goValue(b.app, func() (struct{}, error) {
 			return struct{}{}, b.svc.SaveProfileFileAs(p, pw)
 		}, func(_ struct{}, err error) {
@@ -356,7 +370,7 @@ func (b *Browser) promptProfileSaveAs() {
 				return // the destination and the password stay under the message
 			}
 			ask.close()
-			b.flash(string(glCheck)+" Profile file saved: "+filepath.Base(p), true)
+			b.flash(string(glCheck)+" "+i18n.T("pf.saved")+": "+filepath.Base(p), true)
 		})
 		return false
 	})
@@ -372,13 +386,13 @@ func (b *Browser) closeProfile() {
 	st := b.pf
 	land := func(err error) {
 		if err != nil {
-			b.flash(string(glCross)+" "+err.Error(), false)
+			b.flash(string(glCross)+" "+faceText(err), false)
 			return
 		}
 		b.refreshPf()
 		b.refreshSources()
 		b.reHome()
-		b.flash(string(glCheck)+" Profile file closed "+glDash+" back to local sources", true)
+		b.flash(string(glCheck)+" "+i18n.T("pf.closed"), true)
 	}
 	goValue(b.app, func() (struct{}, error) {
 		return struct{}{}, b.svc.CloseProfileFile(false)
@@ -387,11 +401,11 @@ func (b *Browser) closeProfile() {
 			land(nil)
 			return
 		}
-		msg := "The profile file has unsaved changes.\nClose anyway and discard them?"
+		msg := i18n.T("tui.pf.dirtyCloseQ")
 		if !st.Open {
-			msg = fmt.Sprintf("There are %d unsaved session source(s).\nClose anyway and discard them?", st.SourceCount)
+			msg = i18n.N("tui.pf.unsavedSourcesQ", st.SourceCount)
 		}
-		b.promptConfirm("Close profile file", msg, true, "Discard & close", func() {
+		b.promptConfirm(i18n.T("pf.close"), msg, true, i18n.T("tui.pf.discardClose"), func() {
 			goValue(b.app, func() (struct{}, error) {
 				return struct{}{}, b.svc.CloseProfileFile(true)
 			}, func(_ struct{}, err error) { land(err) })

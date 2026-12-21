@@ -1,6 +1,10 @@
 package tui
 
-import "time"
+import (
+	"time"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
+)
 
 // ── Table ─────────────────────────────────────────────────────────────────
 
@@ -132,7 +136,7 @@ func (t *Table) Draw(s *Screen) {
 	box := Box{BaseWidget: t.BaseWidget, Title: t.Title, Focused: t.Focused}
 	if n := len(t.Rows); n > 0 && t.Multi {
 		if m := len(t.MarkedRows()); m > 1 {
-			box.Hint = itoa(m) + " selected"
+			box.Hint = i18n.T("sizeBar.selected", "n", m)
 		}
 	}
 	box.Draw(s)
@@ -738,6 +742,11 @@ type Dialog struct {
 	// ContentMouse, when set, takes the clicks that land off the footer
 	// row (a form focuses its field); nil swallows them as before.
 	ContentMouse func(m MouseEvent) bool
+	// Measure, when set, answers the box a screen of availW×availH needs
+	// (before the clamps) — a sheet whose rows depend on the width it is
+	// given (a tab strip that wraps, hints that wrap narrower) sizes
+	// itself here; Width and Height stay the nominal box.
+	Measure func(availW, availH int) (w, h int)
 
 	Buttons  []DialogButton
 	focusBtn int
@@ -791,10 +800,34 @@ func (d *Dialog) Draw(s *Screen) {
 	}
 }
 
-// Layout centers the dialog inside availW×availH (called by the App).
+// minWidth is the narrowest box that still shows the face's words: the
+// title on the top border and every button on the footer row (the footer
+// spends " Tab " and a gap, then label + 4 per button; the box adds its
+// borders). A language longer than the design's English widens the box
+// before anything is cut.
+func (d *Dialog) minWidth() int {
+	w := StringWidth(d.Title) + 6 // " title " at x+2, a gap, the border
+	if len(d.Buttons) > 0 {
+		need := StringWidth(" Tab ") + 1
+		for i := range d.Buttons {
+			need += StringWidth(d.Buttons[i].Label) + 4
+		}
+		w = max(w, need+2)
+	}
+	return w
+}
+
+// Layout centers the dialog inside availW×availH (called by the App):
+// the box Measure names for this screen, else Width × Height, never
+// narrower than minWidth, clamped to the screen.
 func (d *Dialog) Layout(availW, availH int) {
-	w := min(d.Width, max(availW-4, 20))
-	h := min(d.Height, max(availH-4, 5))
+	w, h := d.Width, d.Height
+	if d.Measure != nil {
+		w, h = d.Measure(availW, availH)
+	}
+	w = max(w, d.minWidth())
+	w = min(w, max(availW-4, 20))
+	h = min(h, max(availH-4, 5))
 	x := (availW - w) / 2
 	y := (availH - h) / 2
 	d.SetRect(x, y, w, h)

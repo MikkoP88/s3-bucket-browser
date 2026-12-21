@@ -154,7 +154,7 @@ func TestProfileFileSessionSources(t *testing.T) {
 	}
 	app.handle(KeyEvent{Key: KeyEnter}) // Path → New password
 	app.handle(KeyEvent{Key: KeyEnter}) // submit
-	if app.TopModal() != m || ask.ok || ask.busy || ask.status != "a password is required to encrypt the profile file" {
+	if app.TopModal() != m || ask.ok || ask.busy || ask.status != "A password is required to encrypt the profile file" {
 		t.Fatalf("a Save As without a password must be refused on the status line, got top=%v ok=%v busy=%v %q", app.TopModal(), ask.ok, ask.busy, ask.status)
 	}
 	if fd := ask.form.FocusedField(); fd == nil || fd.Label != "New password" {
@@ -286,7 +286,7 @@ func TestProfileFileSessionSources(t *testing.T) {
 	if m.focusBtn != 0 || strings.Join(buttonLabels(m), ",") != "Cancel,Discard & close" {
 		t.Fatalf("Close over unsaved session sources: %v focus=%d", buttonLabels(m), m.focusBtn)
 	}
-	if lines := draw(t, app, b); FindText(lines, "There are 1 unsaved session source(s).") < 0 {
+	if lines := draw(t, app, b); FindText(lines, "There is 1 unsaved session source.") < 0 {
 		t.Errorf("the confirm must count the unsaved sources:\n%s", strings.Join(lines, "\n"))
 	}
 	app.handle(KeyEvent{Key: KeyTab})

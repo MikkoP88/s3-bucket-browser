@@ -297,7 +297,7 @@ func TestSourceEditorFolderPickers(t *testing.T) {
 	if !ed.fLocal.drop || strings.Join(ed.fLocal.Choices, ",") != "..,docs" {
 		t.Fatalf("the local picker must list .. and the subfolders, got drop=%v %v", ed.fLocal.drop, ed.fLocal.Choices)
 	}
-	if !strings.HasPrefix(ed.status, "1 folder(s) under ") {
+	if !strings.HasPrefix(ed.status, "1 folder under ") {
 		t.Fatalf("the picker must say what it listed, got %q", ed.status)
 	}
 	app.handle(KeyEvent{Key: KeyDown})

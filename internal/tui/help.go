@@ -1,6 +1,6 @@
 package tui
 
-import "fmt"
+import "github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 
 // ── F1: the help sheet ──────────────────────────────────────────────────────
 //
@@ -12,7 +12,10 @@ import "fmt"
 // works, because both are keymap.go — keymap_test.go pins the identity
 // from both ends. The body lays out at draw time to the width the screen
 // gave the window and folds under the arrows; Alt/Ctrl+Left/Right (and a
-// click on a tab) turn the pages.
+// click on a tab) turn the pages. The tables' words are translation keys
+// (tui.section.*, tui.key.*, tui.cmd.*): the sheet renders them in the
+// seated language, and because the rows are built at every draw a
+// language switch needs no reopen.
 
 // helpRow is one line of the sheet: a section heading, a key/command with
 // its action beside it, or a line under the action (a wrapped action, the
@@ -40,8 +43,13 @@ type helpAsk struct {
 	dlg   *Dialog
 }
 
-// helpPages are the tab labels.
-var helpPages = []string{"Keys", "Commands"}
+// helpPageCount is the sheet's page count; helpPageNames are the tab
+// labels in the seated language (page 0 Keys, page 1 Commands).
+const helpPageCount = 2
+
+func helpPageNames() []string {
+	return []string{i18n.T("tui.help.keys"), i18n.T("tui.help.commands")}
+}
 
 // helpKeyW is the key/command column; the longest Keys line ("PgUp /
 // PgDn / Home / End") fits whole.
@@ -53,10 +61,10 @@ const helpKeyW = 26
 const helpMaxH = 40
 
 func (b *Browser) showHelp(page int) {
-	ask := &helpAsk{page: max(0, min(page, len(helpPages)-1))}
+	ask := &helpAsk{page: max(0, min(page, helpPageCount-1))}
 	sw, sh := b.app.Screen().Size()
 	d := &Dialog{
-		Title:  "Help",
+		Title:  i18n.T("menu.help"),
 		Width:  86,
 		Height: min(max(sh-4, 5), helpMaxH),
 		Data:   ask,
@@ -65,7 +73,7 @@ func (b *Browser) showHelp(page int) {
 	d.Content = func(s *Screen, x, y, w, h int) { ask.draw(s, x, y, w, h) }
 	d.OnKey = func(k KeyEvent, _ *Dialog) bool { return ask.key(k) }
 	d.ContentMouse = ask.mouse
-	d.Buttons = []DialogButton{{Label: "Close", Action: func() { b.app.PopModal() }}}
+	d.Buttons = []DialogButton{{Label: i18n.T("tui.btn.close"), Action: func() { b.app.PopModal() }}}
 	d.OnCancel = func() { b.app.PopModal() }
 	// The sheet is laid out the moment it opens, not only on the draw:
 	// the loop draws at the end of an event batch, and a fold key that
@@ -89,25 +97,24 @@ func (a *helpAsk) rows(w int) []helpRow {
 func keyRows(w int) []helpRow {
 	var out []helpRow
 	col := w - helpKeyW - 2
-	out = append(out, helpRow{kind: helpNote, st: stDim(),
-		text: "Every key the face answers, by the context it lives in; the desktop face's key is named where the two differ"})
+	out = append(out, wrapNote(i18n.T("tui.help.intro"), col)...) // the intro wraps like every note — never cut
 	for _, sec := range sections() {
-		out = append(out, helpRow{kind: helpHeading, text: sec})
+		out = append(out, helpRow{kind: helpHeading, text: sectionName(sec)})
 		for i := range keymap {
 			bd := &keymap[i]
 			if bd.Section != sec {
 				continue
 			}
-			lines := wrapText(bd.Action, col)
-			out = append(out, helpRow{kind: helpBinding, keys: bd.Keys, text: lines[0], st: stPlain()})
+			lines := wrapText(bd.action(), col)
+			out = append(out, helpRow{kind: helpBinding, keys: bd.keysLabel(), text: lines[0], st: stPlain()})
 			for _, l := range lines[1:] {
 				out = append(out, helpRow{kind: helpNote, text: l, st: stPlain()})
 			}
 			if bd.diverges() {
-				out = append(out, wrapNote("desktop: "+bd.Desktop, col)...)
+				out = append(out, wrapNote(i18n.T("tui.help.desktop", "key", bd.Desktop), col)...)
 			}
 			if bd.Note != "" {
-				out = append(out, wrapNote(bd.Note, col)...)
+				out = append(out, wrapNote(bd.note(), col)...)
 			}
 		}
 	}
@@ -119,10 +126,9 @@ func keyRows(w int) []helpRow {
 func commandRows(w int) []helpRow {
 	var out []helpRow
 	col := w - helpKeyW - 2
-	out = append(out, helpRow{kind: helpNote, st: stDim(),
-		text: "Type : then the command; the first word names it, the rest of the line is its argument"})
+	out = append(out, wrapNote(i18n.T("tui.help.commandIntro"), col)...)
 	for _, sec := range commandSections {
-		out = append(out, helpRow{kind: helpHeading, text: sec})
+		out = append(out, helpRow{kind: helpHeading, text: sectionName(sec)})
 		for i := range commands {
 			c := &commands[i]
 			if c.Section != sec {
@@ -132,13 +138,13 @@ func commandRows(w int) []helpRow {
 			for _, al := range c.Aliases {
 				names += " :" + al
 			}
-			lines := wrapText(c.What, col)
+			lines := wrapText(c.what(), col)
 			out = append(out, helpRow{kind: helpBinding, keys: names, text: lines[0], st: stPlain()})
 			for _, l := range lines[1:] {
 				out = append(out, helpRow{kind: helpNote, text: l, st: stPlain()})
 			}
 			if c.Args != "" {
-				out = append(out, wrapNote("argument: "+c.Args, col)...)
+				out = append(out, wrapNote(i18n.T("tui.help.argument", "grammar", c.Args), col)...)
 			}
 		}
 	}
@@ -160,7 +166,7 @@ func (a *helpAsk) draw(s *Screen, x, y, w, h int) {
 		return
 	}
 	tx := x
-	for i, p := range helpPages {
+	for i, p := range helpPageNames() {
 		if i == a.page {
 			s.Text(tx, y, " "+p+" ", Style{Fg: theme.Accent}.Bold())
 		} else {
@@ -189,10 +195,10 @@ func (a *helpAsk) draw(s *Screen, x, y, w, h int) {
 			s.Text(x+helpKeyW+2, yy, truncateFits(r.text, w-helpKeyW-2), r.st)
 		}
 	}
-	msg, stl := "Alt/Ctrl+Left/Right: pages", stDim()
+	msg, stl := i18n.T("tui.help.pages"), stDim()
 	if len(rows) > body {
-		msg = fmt.Sprintf("%s/%s fold %s %d-%d of %d %s Alt/Ctrl+Left/Right: pages",
-			string(glUp), string(glDown), string(glSep), a.off+1, min(a.off+body, len(rows)), len(rows), string(glSep))
+		msg = i18n.T("tui.help.fold", "up", string(glUp), "down", string(glDown), "sep", string(glSep),
+			"first", a.off+1, "last", min(a.off+body, len(rows)), "total", len(rows)) + " " + i18n.T("tui.help.pages")
 	}
 	s.Text(x, y+h-1, truncateFits(msg, w), stl)
 }
@@ -221,9 +227,9 @@ func (a *helpAsk) measure() (total, body int) {
 func (a *helpAsk) key(k KeyEvent) bool {
 	if (k.Key == KeyLeft || k.Key == KeyRight) && (k.Mod == ModAlt || k.Mod == ModCtrl) {
 		if k.Key == KeyLeft {
-			a.page = (a.page - 1 + len(helpPages)) % len(helpPages)
+			a.page = (a.page - 1 + helpPageCount) % helpPageCount
 		} else {
-			a.page = (a.page + 1) % len(helpPages)
+			a.page = (a.page + 1) % helpPageCount
 		}
 		a.off = 0
 		return true
@@ -272,7 +278,7 @@ func (a *helpAsk) mouse(m MouseEvent) bool {
 			return true
 		}
 		tx := ix
-		for i, p := range helpPages {
+		for i, p := range helpPageNames() {
 			tw := StringWidth(" "+p+" ") + 1
 			if m.X >= tx && m.X < tx+tw-1 {
 				a.page, a.off = i, 0

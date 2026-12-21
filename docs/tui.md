@@ -30,7 +30,8 @@ operator needs to trust what the terminal shows.
 | add a data source | `a` on the source rail, or `:source-new` — the desktop's source editor: every engine, Test and Pick over the typed connection, Save seats it (§3) |
 | seat the CLI-era store's sources | `:import-legacy` — reads `profiles.json`, seats every source for this session and tells you so; save them to a profile file to keep them |
 | keep the sources | `:profile-new` / `:profile-open` / `:profile-save-as` — an encrypted `.s3bprofile` container; `Ctrl+S` saves, the header shows the session marker (§3) |
-| settings | `F12` or `:settings` — glyphs, the conflict policy, the network timeouts, the transfer engine, the log file, secure storage (§3) |
+| settings | `F12` or `:settings` — the language, glyphs, the conflict policy, the network timeouts, the transfer engine, the log file, secure storage (§3) |
+| speak your language | Settings → Appearance → **Language**: Auto follows the locale (`LC_ALL` / `LC_MESSAGES` / `LANG`, then the Windows UI language); `S3B_TUI_LANG=fi` overrides at boot; a saved choice seats the whole face at once (§3) |
 | about | `:about` (the product, the license, the third-party inventory) and `:license` (the license page with the recorded acceptance) |
 | learn the keys | `F1` — the Help sheet's *Keys* page (the key map, every key the face answers); `:help` opens its *Commands* page |
 | find your way back | `Alt+Left` / `Alt+Right` — Back and Forward over the places you landed; `Backspace` / `Alt+Up` — the parent folder (§3) |
@@ -53,8 +54,13 @@ like everywhere else — the modal claims every key, so the gate answers
 it itself and a fresh session quits at once.
 
 Behind the gate the face opens on an empty source rail with one
-greeting: the command that seats the sources the CLI-era store holds.
-Like the desktop face, the face starts from an empty session — sources
+greeting — `:source-new` adds a source, `:import-legacy` seats the
+sources the CLI-era store holds (their count once the store has been
+read) — and that greeting is the status line's **resting text** until
+the first source is seated: a toast stands over it for its four seconds
+and gives way to it again, never to the key hints (whose every verb
+needs a source to act on). Like the desktop face, the face starts from
+an empty session — sources
 live in the session until they are saved to a profile file — and
 `profiles.json` (the store the CLI owned until 0.4) is read on demand:
 `:import-legacy` seats every source it finds for this session and says
@@ -186,6 +192,35 @@ and pushes it back to the source; a missing editor is reported ("editor
 "vi" not found (set $EDITOR)"), never claimed as an edit. The
 application-chooser variant of Edit refuses honestly — it is a desktop
 gesture.
+
+### The dictionaries
+
+Every word the face shows comes through `internal/tui/i18n` — pure
+Go, no dependencies: two embedded JSON tables, the lookup a map read,
+the language one atomic word the loop writes and any goroutine reads.
+`T(key, args…)` answers a text with its `{name}` placeholders filled
+by name; `N(stem, n, args…)` picks a counted text's `.one` / `.few` /
+`.other` form by the language's own counting (the Slavic paucal is
+carried by Polish and Russian). The answer passes through the glyph
+mapper, so a translation's ellipsis and dash draw in the seated set and
+the width the face measures is the width it draws. A key no dictionary
+has answers **the key itself** — visible on the frame and red in a
+test, never a silent blank. `En(key)` is the English text whatever the
+face shows: the language of the logs, the error chains and the tests.
+
+`shared.json` is **generated** from the desktop's dictionary
+(`frontend/js/i18n.js`) by `node scripts/i18n-check.mjs --export` —
+exactly the keys a Go string literal under `internal/tui` names — and
+the same script's default mode refuses a stale export, so a shared
+string is the desktop's translation, never a copy that drifted. The
+face's own keys are hand-written, one JSON object per family
+(`strings/commands|core|dialogs|keymap|profile|settings|sources.json`,
+`{key: {lang: text}}`), and the same check covers them: every key in
+every language, matching placeholders, no dead key, no key the desktop
+already has (share it, do not copy it). The boot seats the language
+(`Resolve`: the `S3B_TUI_LANG` override, the stored choice, the
+environment) and the Settings sheet's Language row seats it again on
+Save (`ResolveSaved`, §3).
 
 ### The legacy bridge
 
@@ -527,15 +562,23 @@ folders beside it), multi (a tick list — the desktop's multi-select,
 `Space` toggles a row) and info (a fact, not an input). Every hint
 **wraps whole** at the dialog's nominal inner width — a screen wide
 enough never sees one cut with an ellipsis, and the fold reserves what
-the wrap takes; the label column keeps at least 24 cells for the
+the wrap takes; the label column is as wide as **the language's own
+longest label** and keeps at least 24 cells for the
 value column, so the longest label ("Secure storage (data at rest)")
-reads whole wherever the screen has the room. A text input **follows
+reads whole wherever the screen has the room, in every language. A
+dialog's box widens to its longest wrapped line the same way — the
+license gate and its declined card measure their text before they size
+the box — and a tab strip lays its tabs whole on as many rows as the
+language and the width need. Every word is measured in **display
+cells**: a CJK glyph claims two, and a write over one half of a wide
+rune takes the rune whole — never a torn half on the frame. A text
+input **follows
 the caret**: an overflowing value paints from the window's left edge
 and the window moves with typing, Home / End and a click — the caret
 is never off-screen and a value seated by the dialog never blanks the
 field. The status line's toast lives four seconds and **the frame
 follows its expiry on an idle face too**; a glyph-set change re-seats
-a standing toast in the new set.
+a standing toast in the new set, and so does a language switch.
 
 **The source editor.** `a` on the rail or `:source-new` opens *Add
 data source*: Name, Type (the desktop's eight engines in its order and
@@ -604,17 +647,54 @@ pages (wrapping), a click on a tab names it:
 
 | Page | Carries |
 | --- | --- |
-| Appearance | Glyphs: Auto (locale) / Unicode / ASCII (7-bit) — the terminal face's own store, `tuiprefs.json` |
+| Appearance | Language: Auto (locale) / the fifteen languages under their native names; Glyphs: Auto (locale) / Unicode / ASCII (7-bit) — the terminal face's own store, `tuiprefs.json` |
 | File transfers | Conflict policy: Ask before every transfer / Overwrite / Skip existing / Rename (keep both) — read at gesture time; a preset never asks and never pre-checks |
 | Network | Listing timeout, Compare timeout, S3 retry attempts |
 | Transfer engine | Multipart part size, Parts in flight, Stall threshold — the desktop's steps; an off-step stored value is shown as itself, never rounded to a step |
 | Logging | Save logs to file (off / app folder / custom), the custom folder, and the levels / areas / sources filters — they gate the file, never the drawer |
 | Security | Secure storage (data at rest), the secret store, the editor workspace and the transfer spool |
 
+**The language.** The face speaks the desktop's fifteen languages —
+English, Suomi, Svenska, Deutsch, Français, Español, Português,
+Italiano, Nederlands, Polski, Русский, Türkçe, 中文（简体）, 日本語,
+한국어 —
+chosen on the Appearance page's first row. **Auto (locale)** follows
+the environment: `LC_ALL`, then `LC_MESSAGES`, then `LANG` (the first
+one set to more than C decides — `fi_FI.UTF-8`, `FI` and `pt-BR` all
+reduce to their language), and on Windows the UI language when no
+variable speaks; a language the face does not ship is English, never a
+dictionary that is not there. **`S3B_TUI_LANG`** overrides every boot
+— a code or a locale (`S3B_TUI_LANG=sv`, `=fi_FI.UTF-8`), the rig's
+and the operator's one-off; an override naming a language the face
+does not ship is ignored. The override decides the **boot only**: a
+choice saved on the sheet seats the whole face at once whatever it
+said — the rail, the listing, the dialogs, the F1 sheet and the toast
+that says the settings were saved, all in the new language — and the
+next boot resolves the override first again (the row is the live
+control; a Save that changed nothing visible would be the surprise).
+Under a standing override the row reads the **stored** choice, not the
+session's: the row is the preference file. The stored choice lives in
+`tuiprefs.json` (`lang`), and a fresh install stores nothing (Auto).
+Every word the face shows comes through the dictionaries in
+`internal/tui/i18n`: the keys it shares with the desktop are
+**generated** from `frontend/js/i18n.js` (`node scripts/i18n-check.mjs
+--export`; the same check refuses a stale export, so a shared string
+is the desktop's translation, never a copy that drifted), and the
+face's own keys — the rail, the panels, the command bar, the F1
+sheet, the source editor, the profile file, the Settings sheet — are
+hand-written in all fifteen languages (placeholders and the Slavic
+paucal forms checked; no dead key; no key the desktop already has).
+The face's English is therefore the desktop's own wording for every
+shared string (*File transfers*, *Running tasks*, *Delete 2 items?*,
+*pasted 1 item*, *N buckets visible* …). Service-side texts — `pkg/api`'s
+errors, the exit guard's reason, a transfer's error — are English in
+both faces; they reach the frame as the service wrote them.
+
 The engine and log-file preferences are the service's own stores
-(`appsettings.json`, `logsettings.json`); the glyph set and the
-conflict preset are the face's (`tuiprefs.json`). **Nothing applies
-until Save**, and the three stores land only when they changed. *Reset
+(`appsettings.json`, `logsettings.json`); the language, the glyph set
+and the conflict preset are the face's (`tuiprefs.json`). **Nothing
+applies
+until Save**, and the stores land only when they changed. *Reset
 to defaults* stages the defaults into the draft ("defaults staged —
 Save applies them") and every page turn keeps an edit. A dirty draft
 replaces the page-turn hint with `• unsaved changes`, and Esc or
@@ -626,7 +706,8 @@ moment it is flipped — enabling turns file logging off, and that
 truth is folded into the draft so it never reads as a change; without
 an OS keyring the toggle rests on the on-disk truth and the status
 line says "OS keyring unavailable — secure storage needs it". **Save
-applies the glyph set at once**: the rail and the listing rows compose
+applies the glyph set and the language at once**: the rail and the
+listing rows compose
 again under the new set (a row bakes its glyphs in when it is
 composed; marks survive by key), a standing toast re-seats, and the
 frame that follows is pure ASCII under the 7-bit set — the service's
@@ -661,9 +742,13 @@ workspace state.
 each named): native file pickers are path combos; links are Copy URL;
 `F12` is not delivered by every terminal, so `:settings` is the second
 road; the Settings sheet carries the categories the face has a real
-seat for — the desktop's language, theme, auto-refresh, refresh-on-
-focus and panes rows are not on it yet (the language row lands with
-the face's languages, the next round; the rest with the parity waves).
+seat for — the desktop's theme, auto-refresh, refresh-on-focus and
+panes rows are not on it yet (they land with the parity waves). One
+divergence runs the other way: the terminal face translates the
+source editor's every label (*Add data source*, *Access key ID*,
+*Path-style addressing*, *Read-only* …), which the desktop still shows
+in English (`dialogs.js`'s editor window is hardcoded) — the shared
+dictionary carries what the desktop translates, nothing is copied.
 
 ---
 
@@ -745,7 +830,37 @@ runs all three:
   and its release; the history's full grammar with its bound and its
   dead seats; the bucket-scoped root rule; every menu's accelerator
   read back from the table; the docs blocks above regenerated from the
-  same source and refused on drift); `looplaw_test.go` pins the loop
+  same source and refused on drift); `i18nlaw_test.go` pins the
+  translation law as an AST walk over the face's sources (every key a
+  literal that resolves, no dead key in either dictionary, no English
+  sentence — and no single word handed to a sink: a flash, a verb's
+  verdict, a prompt, a form field, a table title — outside a `T` / `N`
+  call; the key map's and the command table's registry columns carry
+  keys the dictionaries have); `internal/tui/i18n`'s own
+  `i18n_test.go` pins the dictionaries and the resolver (every key in
+  every language with matching placeholders, the paucal forms carried by
+  exactly the Slavic languages, `T` / `N` / the by-name fill,
+  `Normalize`'s locale grammar, `Detect`'s precedence — the first
+  variable set decides, an unshipped language is English, never the
+  next variable's —, `Resolve`'s boot order with the override first and
+  `ResolveSaved` giving the override no say over a saved choice, the
+  glyph mapper carrying the dictionary's punctuation at the
+  translation); `layout_test.go` pins the nothing-cut law in every
+  language (`TestEveryLanguageLaysOut`: every window the face opens —
+  the face itself, the six Settings pages and their confirm, every
+  source-editor type page, the gate, the declined card, the About
+  window, the guards, the classic conflict — rendered in all fifteen at
+  100×24 and at 80×24, its box whole, every button on the footer, every
+  label whole, every hint on the sheet row for row, no truncation
+  marker inside); `screen_test.go`'s
+  `TestSetCellWideRuneUnderWriteGoesWhole` pins the wide-rune law;
+  `settings_test.go`'s `TestBootSeatsStoredLanguage` and
+  `TestSettingsLanguageSwitch` pin the boot's resolve order and the
+  row's live switch under a standing override (the whole face, the
+  toast itself and `tuiprefs.json` saying the new language, the way
+  back the same road); `browser_test.go`'s
+  `TestEmptyRailRestingStatusIsTheGreeting` pins the empty rail's
+  resting status line; `looplaw_test.go` pins the loop
   law; `etiquette_test.go`
   (including every chrome state — the panels, the conflict dialogs, the
   exit guard — pure ASCII under the ASCII glyph set) and
@@ -761,10 +876,16 @@ runs all three:
   (`tuiprefs_test.go`: defaults when missing, the round trip, a torn
   file falling back, every field vetted, the conflict policy answering
   only real presets).
-- **The black-box TUI battery** (`TUI-01…26`, `scripts/verify.mjs`)
+- **The black-box TUI battery** (`TUI-01…27`, `scripts/verify.mjs`)
   drives the real headless binary over pipes with `S3B_TUI_FRAMES` as
   the frame oracle, against live engines — recorded in
-  [`VERIFICATION.md`](VERIFICATION.md). The face boots from an empty
+  [`VERIFICATION.md`](VERIFICATION.md). The rig boots every row in
+  English whatever the machine's locale (`S3B_TUI_LANG=en`, a
+  `tuiDrive` default a row may override with another language or lift
+  with an empty value), so a frame oracle is the dictionary's English
+  text — for every shared string the desktop's own wording (*File
+  transfers*, *Running tasks*, *Delete 2 items?*, *N buckets visible*).
+  The face boots from an empty
   session like the desktop, so every row that expects the store's world
   starts with `:import-legacy` (the rig's `seatLegacy`), and every row
   that is not about the gate seats an acceptance first (the rig's
@@ -798,7 +919,20 @@ runs all three:
   ways, Space, the filter's Esc keeping the marks by key, Ctrl+U and
   Ctrl+D on the filtered file, the root's two climb refusals, a
   descent and a climb recorded, Back and Forward to both ends with the
-  ends said, and Ctrl+N opening nothing. A
+  ends said, and Ctrl+N opening nothing. `TUI-27` walks the languages
+  over three boots of one fresh installation: under `S3B_TUI_LANG=fi`
+  the gate, the face and the Settings sheet are Finnish with no English
+  leak (the four terms, Hyväksyn / En hyväksy, never a cancel; the rail,
+  the column heads, the empty-rail greeting; Kieli reading Auto), the
+  Language row stages English and a mouse press on Tallenna switches
+  the whole face at once with `tuiprefs.json` storing `lang=en`; the
+  next boot with the override lifted skips the gate and comes up English
+  from the stored choice; a boot under `S3B_TUI_LANG=sv` answers the
+  override over the stored choice while the sheet's row still reads the
+  stored *English* — and a choice saved under that standing override
+  seats the session anyway (Suomi, stored). The oracles are the
+  dictionaries' own words; a substring oracle names its word with its
+  own air (*Objekt* is inside the Finnish *Objektit*). A
   modal blanks the frame except its own box, so a row's oracle for a
   dialog is the dialog alone — never "the confirm over the sheet".
 - **The static build check** (`scripts/static-check.sh`, CI) proves the

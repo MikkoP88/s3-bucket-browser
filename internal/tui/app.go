@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 )
 
 // App is the event loop: it owns the screen and the terminal, reads
@@ -287,7 +289,7 @@ func goValue[T any](a *App, work func() (T, error), then func(T, error)) {
 func runGuarded(fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("internal error: %v", r)
+			err = fmt.Errorf("%s: %v", i18n.T("tui.err.internal"), r)
 		}
 	}()
 	return fn()

@@ -57,7 +57,7 @@ func (b *Box) Draw(s *Screen) {
 		if ts == (Style{}) {
 			ts = Style{Fg: theme.BorderFocus}
 		}
-		s.Text(x+2, y, " "+b.Title+" ", ts)
+		s.Text(x+2, y, truncateFits(" "+b.Title+" ", w-4), ts) // a long name is a window, never the border
 	}
 	if b.Hint != "" {
 		s.TextRight(right-2, y, " "+b.Hint+" ", Style{Fg: theme.Border})

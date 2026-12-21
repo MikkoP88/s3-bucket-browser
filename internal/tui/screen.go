@@ -107,10 +107,25 @@ func (s *Screen) SetCell(x, y int, r rune, st Style) {
 		s.back[i] = Cell{R: ' ', Style: st, W: 1}
 		return
 	}
-	s.back[i] = Cell{R: r, Style: st, W: uint8(w)}
-	if w == 2 {
-		s.back[i+1] = Cell{R: 0, Style: st, W: 0}
+	// A wide rune under the write goes whole — its lead when the write
+	// lands on its continuation, its continuation when the write replaces
+	// its lead (a popup over a CJK listing, a toast over a Japanese
+	// name): a wide rune left under a narrower write would take two cells
+	// on the terminal where the grid counts one, shifting every cell
+	// after it on the row.
+	wasWide := s.back[i].W == 2
+	if x > 0 && s.back[i].W == 0 {
+		s.back[i-1] = Cell{R: ' ', Style: s.back[i-1].Style, W: 1}
 	}
+	if w == 2 {
+		if x+2 < s.w && s.back[i+1].W == 2 && s.back[i+2].W == 0 {
+			s.back[i+2] = Cell{R: ' ', Style: s.back[i+2].Style, W: 1}
+		}
+		s.back[i+1] = Cell{R: 0, Style: st, W: 0}
+	} else if wasWide && x+1 < s.w && s.back[i+1].W == 0 {
+		s.back[i+1] = Cell{R: ' ', Style: s.back[i+1].Style, W: 1}
+	}
+	s.back[i] = Cell{R: r, Style: st, W: uint8(w)}
 }
 
 // Cell reads a back-grid cell back (tests and hit-tests).

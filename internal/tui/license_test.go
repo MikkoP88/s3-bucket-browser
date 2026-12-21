@@ -428,7 +428,7 @@ func TestClearAllResetsTheWorkspace(t *testing.T) {
 	b.logOn = true
 	b.pane = true
 	b.promptClearAll()
-	m := waitModal(t, app, "Clear All")
+	m := waitModal(t, app, "Clear All"+glyphEllipsis)
 	if m.focusBtn != 0 || strings.Join(buttonLabels(m), ",") != "Cancel,Clear" {
 		t.Fatalf("Clear All is Cancel (focused) / Clear, got %v focus=%d", buttonLabels(m), m.focusBtn)
 	}
@@ -440,7 +440,7 @@ func TestClearAllResetsTheWorkspace(t *testing.T) {
 		t.Fatal("Esc must keep the workspace exactly as it was")
 	}
 	b.promptClearAll()
-	waitModal(t, app, "Clear All")
+	waitModal(t, app, "Clear All"+glyphEllipsis)
 	app.handle(KeyEvent{Key: KeyTab})
 	app.handle(KeyEvent{Key: KeyEnter}) // Clear
 	if app.TopModal() != nil {
@@ -469,7 +469,7 @@ func TestClearAllResetsTheWorkspace(t *testing.T) {
 	// The command bar is the road too.
 	b.setFilter("alp")
 	b.runCommand("clear")
-	if m = waitModal(t, app, "Clear All"); m == nil {
+	if m = waitModal(t, app, "Clear All"+glyphEllipsis); m == nil {
 		t.Fatal(":clear must open the confirm")
 	}
 }

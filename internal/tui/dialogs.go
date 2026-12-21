@@ -1,6 +1,10 @@
 package tui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
+)
 
 // ── shared dialog grammar ─────────────────────────────────────────────────
 
@@ -25,6 +29,9 @@ func wrapText(text string, width int) []string {
 				// an unbreakable token: fill this line, then cut on cell
 				// boundaries until the rest fits
 				cut := width - lw
+				if line != "" {
+					cut-- // the joining space is on the line too
+				}
 				if cut <= 0 {
 					out = append(out, line)
 					line, lw = "", 0
@@ -41,6 +48,7 @@ func wrapText(text string, width int) []string {
 				}
 				if line != "" {
 					line += " "
+					lw++ // the joining space is on the line: the line's width counts it
 				}
 				line += string(runes[:n])
 				lw += acc
@@ -105,7 +113,7 @@ func (b *Browser) promptConfirm(title, message string, danger bool, okLabel stri
 		okStyle = Style{Fg: theme.Danger}
 	}
 	dlg.Buttons = []DialogButton{
-		{Label: "Cancel", Action: cancel},
+		{Label: i18n.T("dlg.cancel"), Action: cancel},
 		{Label: okLabel, Action: func() {
 			// Pop first: the verb may open its own dialog on top of a clean
 			// stack, and a verb that fails must not leave this one asking.

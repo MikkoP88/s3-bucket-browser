@@ -4,6 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
 
@@ -23,14 +24,19 @@ import (
 // when the keys are the same): the sheet shows the column where the two
 // faces differ, and docs/tui.md's divergence list names every one.
 
-// Binding is one line of the key map.
+// Binding is one line of the key map. Section, Action, Note and — on the
+// mouse lines — Keys are translation KEYS (tui.section.*, tui.key.<ID>.*)
+// rendered through action(), note(), keysLabel() and sectionName(); the
+// key map's identity is the key, so a language switch re-renders the sheet
+// and the docs generator reads the English text out of the same
+// dictionary (keymap_test.go pins every key's shape and resolution).
 type Binding struct {
 	ID      string                        // the action's stable name (tests, the i18n keys, the menus' accelerator lookup)
-	Section string                        // the sheet's group; "" keeps the line off the sheet (a swallow the user never types for its own sake)
-	Keys    string                        // the keys as drawn: alternatives separated by " / " ("F2", "c / Ctrl+C")
-	Action  string                        // what the key does
+	Section string                        // the sheet's group: a tui.section.* key; "" keeps the line off the sheet (a swallow the user never types for its own sake)
+	Keys    string                        // the keys as drawn: alternatives separated by " / " ("F2", "c / Ctrl+C"); a mouse line names its tui.key.*.keys label
+	Action  string                        // what the key does: the tui.key.<ID>.action key
 	Desktop string                        // the desktop face's key for the verb when it differs; "" = the same keys
-	Note    string                        // a law or a divergence worth its own line under the action
+	Note    string                        // a law or a divergence worth its own line under the action: the tui.key.<ID>.note key, "" for none
 	When    func(*Browser) bool           // the context the binding lives in; nil = every context (after the text-entry modes)
 	Run     func(*Browser, KeyEvent) bool // the verb; its answer is the dispatch's (false hands the key on)
 	// Owner names who runs the key when the walk does not: "widget" (the
@@ -42,100 +48,123 @@ type Binding struct {
 	spec []keySpec // parseKeys(Keys), seated once in init
 }
 
+// action is the line's action in the seated language.
+func (bd *Binding) action() string { return i18n.T(bd.Action) }
+
+// note is the line's note in the seated language, "" when it has none.
+func (bd *Binding) note() string {
+	if bd.Note == "" {
+		return ""
+	}
+	return i18n.T(bd.Note)
+}
+
+// keysLabel is the Keys cell as the sheet and the menus draw it: the
+// key caps as written (universal), a mouse line's words translated.
+func (bd *Binding) keysLabel() string {
+	if bd.Owner == "mouse" {
+		return i18n.T(bd.Keys)
+	}
+	return bd.Keys
+}
+
+// sectionName is a section key's name in the seated language.
+func sectionName(key string) string { return i18n.T(key) }
+
 // keymap is the face's grammar in dispatch order.
 var keymap = []Binding{
 	// ── every context ────────────────────────────────────────────────────
-	{ID: "copy", Section: "Edit & transfer", Keys: "c / Ctrl+C", Action: "Copy the marked S3 objects",
-		Desktop: "Ctrl+C", Note: "Ctrl+C never quits"},
-	{ID: "paste", Section: "Edit & transfer", Keys: "v / Ctrl+V", Action: "Paste into the open S3 folder",
+	{ID: "copy", Section: "tui.section.edit", Keys: "c / Ctrl+C", Action: "tui.key.copy.action",
+		Desktop: "Ctrl+C", Note: "tui.key.copy.note"},
+	{ID: "paste", Section: "tui.section.edit", Keys: "v / Ctrl+V", Action: "tui.key.paste.action",
 		Desktop: "Ctrl+V"},
-	{ID: "select-all", Section: "Select", Keys: "Ctrl+A", Action: "Mark every row in the listing",
+	{ID: "select-all", Section: "tui.section.select", Keys: "Ctrl+A", Action: "tui.key.select-all.action",
 		Desktop: "Ctrl+A"},
-	{ID: "invert", Section: "Select", Keys: "i", Action: "Invert the marks",
-		Desktop: "Ctrl+I", Note: "a terminal delivers Ctrl+I as Tab"},
-	{ID: "upload", Section: "Edit & transfer", Keys: "u / Ctrl+U", Action: "Upload files or a folder",
+	{ID: "invert", Section: "tui.section.select", Keys: "i", Action: "tui.key.invert.action",
+		Desktop: "Ctrl+I", Note: "tui.key.invert.note"},
+	{ID: "upload", Section: "tui.section.edit", Keys: "u / Ctrl+U", Action: "tui.key.upload.action",
 		Desktop: "Ctrl+U"},
-	{ID: "download", Section: "Edit & transfer", Keys: "d / Ctrl+D", Action: "Download the marked rows (the selected one otherwise)",
+	{ID: "download", Section: "tui.section.edit", Keys: "d / Ctrl+D", Action: "tui.key.download.action",
 		Desktop: "Ctrl+D"},
-	{ID: "save-profile", Section: "Session", Keys: "Ctrl+S", Action: "Save the profile file (Save As when never saved)",
+	{ID: "save-profile", Section: "tui.section.session", Keys: "Ctrl+S", Action: "tui.key.save-profile.action",
 		Desktop: "Ctrl+S"},
-	{ID: "log", Section: "View", Keys: "Ctrl+L", Action: "Toggle the event log drawer",
-		Desktop: "Ctrl+L", Note: "a full repaint is :repaint"},
-	{ID: "back", Section: "Navigate", Keys: "Alt+Left", Action: "Back in the history",
+	{ID: "log", Section: "tui.section.view", Keys: "Ctrl+L", Action: "tui.key.log.action",
+		Desktop: "Ctrl+L", Note: "tui.key.log.note"},
+	{ID: "back", Section: "tui.section.navigate", Keys: "Alt+Left", Action: "tui.key.back.action",
 		Desktop: "Alt+Left"},
-	{ID: "forward", Section: "Navigate", Keys: "Alt+Right", Action: "Forward in the history",
+	{ID: "forward", Section: "tui.section.navigate", Keys: "Alt+Right", Action: "tui.key.forward.action",
 		Desktop: "Alt+Right"},
-	{ID: "parent", Section: "Navigate", Keys: "Backspace / Alt+Up", Action: "Go to the parent folder",
-		Note: "the desktop's climb keys, anywhere outside typing"},
-	{ID: "filter", Section: "Navigate", Keys: "/ / Ctrl+F", Action: "Filter the listing (Enter applies, Esc cancels)",
+	{ID: "parent", Section: "tui.section.navigate", Keys: "Backspace / Alt+Up", Action: "tui.key.parent.action",
+		Note: "tui.key.parent.note"},
+	{ID: "filter", Section: "tui.section.navigate", Keys: "/ / Ctrl+F", Action: "tui.key.filter.action",
 		Desktop: "Ctrl+F"},
-	{ID: "command-bar", Section: "Navigate", Keys: ":", Action: "Open the command bar",
-		Note: ":help lists the commands"},
+	{ID: "command-bar", Section: "tui.section.navigate", Keys: ":", Action: "tui.key.command-bar.action",
+		Note: "tui.key.command-bar.note"},
 
 	// ── the rail holds the keys ──────────────────────────────────────────
-	{ID: "source-menu", Section: "Sources (rail focused)", Keys: "m / F10", Action: "The selected source's menu",
+	{ID: "source-menu", Section: "tui.section.rail", Keys: "m / F10", Action: "tui.key.source-menu.action",
 		When: railFocus},
-	{ID: "source-remove", Section: "Sources (rail focused)", Keys: "Del", Action: "Remove the selected source",
+	{ID: "source-remove", Section: "tui.section.rail", Keys: "Del", Action: "tui.key.source-remove.action",
 		When: railFocus},
-	{ID: "source-add", Section: "Sources (rail focused)", Keys: "a", Action: "Add a data source",
+	{ID: "source-add", Section: "tui.section.rail", Keys: "a", Action: "tui.key.source-add.action",
 		When: railHasRow},
-	{ID: "source-edit", Section: "Sources (rail focused)", Keys: "e", Action: "Edit the selected source",
+	{ID: "source-edit", Section: "tui.section.rail", Keys: "e", Action: "tui.key.source-edit.action",
 		When: railHasRow},
-	{ID: "source-test", Section: "Sources (rail focused)", Keys: "t", Action: "Test the selected source",
+	{ID: "source-test", Section: "tui.section.rail", Keys: "t", Action: "tui.key.source-test.action",
 		When: railHasRow},
-	{ID: "source-new-bucket", Section: "Sources (rail focused)", Keys: "n", Action: "New bucket on the selected S3 connection",
+	{ID: "source-new-bucket", Section: "tui.section.rail", Keys: "n", Action: "tui.key.source-new-bucket.action",
 		When: railHasRow},
-	{ID: "source-reconnect", Section: "Sources (rail focused)", Keys: "r", Action: "Reconnect the selected source",
+	{ID: "source-reconnect", Section: "tui.section.rail", Keys: "r", Action: "tui.key.source-reconnect.action",
 		When: railHasRow},
 
 	// ── a panel holds the keys: its verbs come before the face's grammar
 	// (the transfers panel's r retries; the listing's r refreshes) ──────
-	{ID: "retry", Section: "Panels (focused)", Keys: "r", Action: "Retry the failed items of the selected job",
+	{ID: "retry", Section: "tui.section.panels", Keys: "r", Action: "tui.key.retry.action",
 		When: xferFocus},
-	{ID: "pause-resume", Section: "Panels (focused)", Keys: "p / Enter / Space", Action: "Pause or resume the selected job",
+	{ID: "pause-resume", Section: "tui.section.panels", Keys: "p / Enter / Space", Action: "tui.key.pause-resume.action",
 		When: xferFocus},
-	{ID: "cancel-job", Section: "Panels (focused)", Keys: "x", Action: "Cancel the selected job or task",
+	{ID: "cancel-job", Section: "tui.section.panels", Keys: "x", Action: "tui.key.cancel-job.action",
 		When: panelFocus},
-	{ID: "clear-finished", Section: "Panels (focused)", Keys: "C / Del", Action: "Clear the finished rows",
+	{ID: "clear-finished", Section: "tui.section.panels", Keys: "C / Del", Action: "tui.key.clear-finished.action",
 		When: panelFocus},
 
 	// ── the face's grammar ───────────────────────────────────────────────
-	{ID: "focus", Section: "Navigate", Keys: "Tab / Shift+Tab", Action: "Move the keys: listing, sources, the open panels"},
-	{ID: "escape", Section: "Select", Keys: "Esc", Action: "Cancel the listing in flight, close the log drawer or panel, clear the filter, unmark",
+	{ID: "focus", Section: "tui.section.navigate", Keys: "Tab / Shift+Tab", Action: "tui.key.focus.action"},
+	{ID: "escape", Section: "tui.section.select", Keys: "Esc", Action: "tui.key.escape.action",
 		Desktop: "Esc"},
-	{ID: "help", Section: "View", Keys: "F1", Action: "This key map", Desktop: "F1"},
-	{ID: "transfers", Section: "View", Keys: "F3", Action: "Toggle the transfers panel"},
-	{ID: "refresh", Section: "View", Keys: "F5 / r", Action: "Refresh the listing", Desktop: "F5"},
-	{ID: "tasks", Section: "View", Keys: "F6", Action: "Toggle the tasks panel"},
-	{ID: "new-folder", Section: "Edit & transfer", Keys: "F7", Action: "New folder",
-		Desktop: "Ctrl+Shift+N", Note: "a terminal cannot tell Ctrl+Shift+N from Ctrl+N"},
-	{ID: "properties", Section: "View", Keys: "F8 / Alt+Enter", Action: "Properties of the selected row",
-		Desktop: "Alt+Enter", Note: "the desktop's F8 toggles its inspector panel instead"},
-	{ID: "settings", Section: "View", Keys: "F12", Action: "Settings"},
-	{ID: "delete", Section: "Edit & transfer", Keys: "Del", Action: "Delete the marked rows (the Delete Window counts first)",
+	{ID: "help", Section: "tui.section.view", Keys: "F1", Action: "tui.key.help.action", Desktop: "F1"},
+	{ID: "transfers", Section: "tui.section.view", Keys: "F3", Action: "tui.key.transfers.action"},
+	{ID: "refresh", Section: "tui.section.view", Keys: "F5 / r", Action: "tui.key.refresh.action", Desktop: "F5"},
+	{ID: "tasks", Section: "tui.section.view", Keys: "F6", Action: "tui.key.tasks.action"},
+	{ID: "new-folder", Section: "tui.section.edit", Keys: "F7", Action: "tui.key.new-folder.action",
+		Desktop: "Ctrl+Shift+N", Note: "tui.key.new-folder.note"},
+	{ID: "properties", Section: "tui.section.view", Keys: "F8 / Alt+Enter", Action: "tui.key.properties.action",
+		Desktop: "Alt+Enter", Note: "tui.key.properties.note"},
+	{ID: "settings", Section: "tui.section.view", Keys: "F12", Action: "tui.key.settings.action"},
+	{ID: "delete", Section: "tui.section.edit", Keys: "Del", Action: "tui.key.delete.action",
 		Desktop: "Del", When: noPanel},
-	{ID: "rename", Section: "Edit & transfer", Keys: "F2", Action: "Rename", Desktop: "F2"},
-	{ID: "menu", Section: "View", Keys: "m / F10", Action: "The context menu of the selected row",
+	{ID: "rename", Section: "tui.section.edit", Keys: "F2", Action: "tui.key.rename.action", Desktop: "F2"},
+	{ID: "menu", Section: "tui.section.view", Keys: "m / F10", Action: "tui.key.menu.action",
 		Desktop: "Menu / Shift+F10"},
-	{ID: "quit", Section: "Session", Keys: "q / Ctrl+Q", Action: "Quit",
-		Note: "the exit guard asks first when work is in flight; :q is the same road"},
+	{ID: "quit", Section: "tui.section.session", Keys: "q / Ctrl+Q", Action: "tui.key.quit.action",
+		Note: "tui.key.quit.note"},
 
 	// ── the focused widget's own keys (the walk hands these on) ─────────
-	{ID: "move", Section: "Navigate", Keys: "Up / Down", Action: "Move the selection", Owner: "widget"},
-	{ID: "jump", Section: "Navigate", Keys: "PgUp / PgDn / Home / End", Action: "Jump a page, to the first or the last row", Owner: "widget"},
-	{ID: "open", Section: "Navigate", Keys: "Enter", Action: "Open the folder; a file shows its properties", Owner: "widget"},
-	{ID: "mark", Section: "Select", Keys: "Space", Action: "Mark or unmark the selected row", Owner: "widget"},
+	{ID: "move", Section: "tui.section.navigate", Keys: "Up / Down", Action: "tui.key.move.action", Owner: "widget"},
+	{ID: "jump", Section: "tui.section.navigate", Keys: "PgUp / PgDn / Home / End", Action: "tui.key.jump.action", Owner: "widget"},
+	{ID: "open", Section: "tui.section.navigate", Keys: "Enter", Action: "tui.key.open.action", Owner: "widget"},
+	{ID: "mark", Section: "tui.section.select", Keys: "Space", Action: "tui.key.mark.action", Owner: "widget"},
 
 	// ── the mouse ────────────────────────────────────────────────────────
-	{ID: "mouse-open", Section: "Mouse", Keys: "Click / Double-click", Action: "Select a row / open it", Owner: "mouse"},
-	{ID: "mouse-mark", Section: "Mouse", Keys: "Ctrl+Click", Action: "Mark a row", Owner: "mouse"},
-	{ID: "mouse-menu", Section: "Mouse", Keys: "Right click", Action: "The context menu of the row", Owner: "mouse"},
-	{ID: "mouse-wheel", Section: "Mouse", Keys: "Wheel", Action: "Scroll the fold", Owner: "mouse"},
-	{ID: "mouse-sort", Section: "Mouse", Keys: "Header click", Action: "Sort by the column", Owner: "mouse",
-		Note: "S3B_TUI_MOUSE=0 turns the mouse off at boot"},
+	{ID: "mouse-open", Section: "tui.section.mouse", Keys: "tui.key.mouse-open.keys", Action: "tui.key.mouse-open.action", Owner: "mouse"},
+	{ID: "mouse-mark", Section: "tui.section.mouse", Keys: "tui.key.mouse-mark.keys", Action: "tui.key.mouse-mark.action", Owner: "mouse"},
+	{ID: "mouse-menu", Section: "tui.section.mouse", Keys: "tui.key.mouse-menu.keys", Action: "tui.key.mouse-menu.action", Owner: "mouse"},
+	{ID: "mouse-wheel", Section: "tui.section.mouse", Keys: "tui.key.mouse-wheel.keys", Action: "tui.key.mouse-wheel.action", Owner: "mouse"},
+	{ID: "mouse-sort", Section: "tui.section.mouse", Keys: "tui.key.mouse-sort.keys", Action: "tui.key.mouse-sort.action", Owner: "mouse",
+		Note: "tui.key.mouse-sort.note"},
 
 	// ── the toolkit's floor ──────────────────────────────────────────────
-	{ID: "suspend", Section: "Session", Keys: "Ctrl+Z", Action: "Suspend the face (unix; fg returns)", Owner: "toolkit"},
+	{ID: "suspend", Section: "tui.section.session", Keys: "Ctrl+Z", Action: "tui.key.suspend.action", Owner: "toolkit"},
 }
 
 // The contexts a binding can live in. The text-entry modes (the filter
@@ -150,8 +179,10 @@ func panelFocus(b *Browser) bool { return b.panel != panelNone && b.panelVisible
 func xferFocus(b *Browser) bool  { return b.panel == panelXfer && b.panelVisible(panelXfer) }
 
 // sectionOrder is the sheet's reading order (the dispatch order above is
-// the grammar's, not the reader's); a section outside it reads last.
-var sectionOrder = []string{"Navigate", "Select", "Edit & transfer", "View", "Sources (rail focused)", "Panels (focused)", "Mouse", "Session"}
+// the grammar's, not the reader's); a section outside it reads last. The
+// entries are tui.section.* keys.
+var sectionOrder = []string{"tui.section.navigate", "tui.section.select", "tui.section.edit", "tui.section.view",
+	"tui.section.rail", "tui.section.panels", "tui.section.mouse", "tui.section.session"}
 
 // The verbs, wired to their lines once in init — the table above reads as
 // data and each closure sits beside the function it calls. The rail's
@@ -189,7 +220,7 @@ var runs = map[string]func(*Browser, KeyEvent) bool{
 	"source-reconnect": railVerb(func(b *Browser, i int) { b.reconnect(i) }),
 	"source-new-bucket": railVerb(func(b *Browser, i int) {
 		if b.sources[i].Type != profile.TypeS3 {
-			b.flash("new bucket needs an S3 source", false)
+			b.flash(i18n.T("tui.src.newBucketNeedsS3"), false)
 			return
 		}
 		b.promptNewBucket(b.sources[i].Name) // a bucket-scoped source: its connection gets the bucket
@@ -321,7 +352,8 @@ func (sp keySpec) event() KeyEvent {
 	return KeyEvent{Key: sp.key, Mod: sp.mod}
 }
 
-// alternatives lists the line's keys one by one.
+// alternatives lists the line's keys one by one (a mouse line's Keys is a
+// label key, so it answers that one key — no mouse line diverges).
 func (bd *Binding) alternatives() []string {
 	return strings.Split(bd.Keys, " / ")
 }
@@ -380,7 +412,8 @@ func accelerator(id string) string {
 	return strings.SplitN(bd.Keys, " / ", 2)[0]
 }
 
-// sections lists the sheet's groups in reading order.
+// sections lists the sheet's groups in reading order (the tui.section.*
+// keys; sectionName renders one).
 func sections() []string {
 	var out []string
 	seen := map[string]bool{}

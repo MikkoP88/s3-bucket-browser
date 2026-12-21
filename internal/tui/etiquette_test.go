@@ -222,7 +222,7 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		want  string // a text that must be on the frame (the state is real)
 	}{
 		{"listing", func() {}, func() {}, "alpha.txt"},
-		{"loading", func() { b.loading = true }, func() { b.loading = false }, "loading"},
+		{"loading", func() { b.loading = true }, func() { b.loading = false }, "Loading"},
 		{"filter bar", func() {
 			app.handle(key('/'))
 			typeKeys(t, app, "alp")
@@ -243,7 +243,7 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 				{Label: glDown + " done.bin", Done: true},
 				{Label: glUp + " fail.bin", Err: "boom"},
 			}
-		}, func() { b.xferOn = false; b.xfer = nil }, "Transfers"},
+		}, func() { b.xferOn = false; b.xfer = nil }, "File transfers"},
 		{"help", func() { app.handle(KeyEvent{Key: KeyF1}) }, func() { app.PopModal() }, "Move the keys"},
 		{"help, last fold", func() { app.handle(KeyEvent{Key: KeyF1}); app.handle(KeyEvent{Key: KeyEnd}) }, func() { app.PopModal() }, "Quit"},
 		{"help, commands page", func() {
@@ -254,7 +254,7 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 			b.taskOn = true
 			b.tasks = []api.TaskInfo{{ID: "j1", Kind: "upload", Label: glUp + " " + long, Status: api.JobRunning, DoneUnits: 3, TotalUnits: 9,
 				Phase: api.PhaseTransfer, Current: "x.bin", Speed: 2048, ElapsedMs: 1500}}
-		}, func() { b.taskOn = false; b.tasks = nil }, "Tasks"},
+		}, func() { b.taskOn = false; b.tasks = nil }, "Running tasks"},
 		{"event log drawer", func() {
 			b.logOn = true
 			b.logs = []api.LogLine{{Time: time.Now(), Level: api.LogError, Scope: "transfer", Source: "lab", Message: "the wire refused the request"}}
@@ -264,7 +264,7 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 			b.promptConflicts([]api.ConflictInfo{{Key: long, DecisionKey: "/" + long, SrcSize: 9, SrcTime: "2026-12-21T00:00:00Z",
 				DstSize: 12, DstTime: "2026-12-20T00:00:00Z"}}, func(string, map[string]string) {})
 		}, func() { app.PopModal() }, "already exist at the destination"},
-		{"classic conflict", func() { b.promptConflict("upload", func(string) {}) }, func() { app.PopModal() }, "pre-checked"},
+		{"classic conflict", func() { b.promptConflict("upload", "the destination", func(string) {}) }, func() { app.PopModal() }, "pre-checked"},
 		{"exit guard", func() { b.confirmExit("2 transfer(s) are running") }, func() { app.PopModal() }, "Exit anyway?"},
 		{"read-only refusal", func() {
 			b.flash(fmt.Sprintf("%s is read-only %s %s refused", "lab", glDash, "upload"), false)
@@ -280,7 +280,7 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		// (a worker left in flight would read a glyph set a later test
 		// swaps).
 		{"delete confirm", func() { app.handle(KeyEvent{Key: KeyDelete}) }, func() {}, "Delete"},
-		{"delete counted", func() { waitReady(t, app) }, func() { app.PopModal() }, "file(s)"},
+		{"delete counted", func() { waitReady(t, app) }, func() { app.PopModal() }, "1 file, 0 folders"},
 		// The setup phase and the windows the desktop's Help menu owns.
 		{"license gate", func() { b.pushLicenseGate(gateState(true)) }, func() { app.PopModal() }, "I accept"},
 		{"license gate busy", func() {

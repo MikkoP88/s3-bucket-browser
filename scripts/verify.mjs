@@ -14,7 +14,8 @@
 //           codes and output are asserted, never eyeballed.
 //   TUI   — the same binary launched as `s3b tui` over pipes: S3B_TUI_SIZE
 //           fixes the geometry, S3B_TUI_FRAMES answers every flushed frame
-//           as JSONL, and stdin carries the same bytes a terminal would
+//           as JSONL, S3B_TUI_LANG seats English whatever the machine's locale
+//           (TUI-27 overrides it), and stdin carries the same bytes a terminal would
 //           (runes, CSI keys, SGR-1006 mouse) — asserted frame by frame.
 //   GUI   — s3b-server.exe (the Wails `server` stack: real bindings, real
 //           backend, real browser) driven by Playwright; results verified
@@ -2841,12 +2842,14 @@ async function tuiBattery() {
   // pinned. The frame file is APPEND-mode JSONL, one record per flush.
   // extraEnv rides over the defaults — S3B_CONFIG first: a row may boot
   // its own config dir (the gate row's fresh installs, the settings
-  // sheet's isolated preference file).
+  // sheet's isolated preference file) and S3B_TUI_LANG second: the rig
+  // boots English whatever the machine's locale, and a row may seat
+  // another language or lift the override with an empty value (TUI-27).
   const tuiDrive = (drive, args = ['tui'], extraEnv = {}) => new Promise((resolve, reject) => {
     const framesPath = path.join(ART, 'tui-frames-' + RUNID + '-' + (++tuiSeq) + '.jsonl');
     const child = spawn(CLI_EXE, args, {
       cwd: ROOT, windowsHide: true,
-      env: { ...process.env, S3B_CONFIG: cfg, S3B_NO_KEYRING: '1', S3B_TUI_SIZE: '100x24', S3B_TUI_FRAMES: framesPath, ...extraEnv },
+      env: { ...process.env, S3B_CONFIG: cfg, S3B_NO_KEYRING: '1', S3B_TUI_LANG: 'en', S3B_TUI_SIZE: '100x24', S3B_TUI_FRAMES: framesPath, ...extraEnv },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = ''; child.stdout.on('data', (d) => { out += d; });
@@ -2937,7 +2940,7 @@ async function tuiBattery() {
       send(':import-legacy\r');
       // a local listing lands inside the verdict's own flush — one frame
       // carries the toast and the world (the toast outlives the listing)
-      const f = await waitNext((fr) => /imported \d+ source\(s\)/.test((fr.lines || []).join('\n')) && tuiHas(fr, 'beta.bin') && tuiHas(fr, 'docs'), 'the import verdict and the listing it dials');
+      const f = await waitNext((fr) => /imported \d+ sources?\b/.test((fr.lines || []).join('\n')) && tuiHas(fr, 'beta.bin') && tuiHas(fr, 'docs'), 'the import verdict and the listing it dials');
       need(tuiHas(f, 'session only until saved to a profile file'), 'the verdict must name the session law: ' + (f.lines || []).join(' / ').slice(-200));
       need(f.w === 100 && f.h === 24, 'frame geometry ' + f.w + 'x' + f.h + ' != 100x24');
       need((f.lines[0] || '').includes('lab'), 'header must carry the source crumb: ' + f.lines[0]);
@@ -3032,16 +3035,16 @@ async function tuiBattery() {
       need(kept === 'x'.repeat(12), 'the renamed file must keep its bytes');
       send('\x1b[B\x1b[B\x1b[B\x1b[B'); // walk to renamed.txt (last row)
       send('\x1b[3~'); // Del
-      const confirm = await waitNext((fr) => tuiHas(fr, 'Delete 1 item(s)?'), 'the delete confirm');
+      const confirm = await waitNext((fr) => tuiHas(fr, 'Delete 1 item?'), 'the delete confirm');
       need(tuiHas(confirm, 'renamed.txt'), 'the confirm must name its victim');
       send('\r'); // Enter rides the focused Cancel — honest leg
-      await waitNext((fr) => !tuiHas(fr, 'Delete 1 item(s)?'), 'the dialog closed');
+      await waitNext((fr) => !tuiHas(fr, 'Delete 1 item?'), 'the dialog closed');
       need(fs.existsSync(path.join(world, 'renamed.txt')), 'Cancel must leave the file on disk');
       send('\x1b[3~');
       // count-then-act: Delete stays unarmed until the service's count
       // lands (an unarmed press is a no-op — TestDeleteCountThenAct), so
       // the rig rides the button only once the counted preview shows
-      await waitNext((fr) => (fr.lines || []).some((l) => /1 file\(s\), 0 folder\(s\)/.test(l)), 'the armed delete dialog');
+      await waitNext((fr) => (fr.lines || []).some((l) => /1 file, 0 folders/.test(l)), 'the armed delete dialog');
       send('\t'); // focus -> Delete
       send('\r');
       const gone = await waitNext((fr) => !tuiHas(fr, 'renamed.txt'), 'the listing without the victim');
@@ -3066,12 +3069,12 @@ async function tuiBattery() {
       send('\x15');
       send(up + '\r');
       const upFrame = await waitNext((fr) => tuiHas(fr, 'up-source.txt'), 'the uploaded row or panel');
-      need(tuiHas(upFrame, 'Transfers'), 'the transfers panel must reach the frame');
+      need(tuiHas(upFrame, 'File transfers'), 'the transfers panel must reach the frame');
       const landed = await waitFor(() => fs.existsSync(path.join(world, 'tui-up-source.txt')), 8000, 'the uploaded file on disk');
       const got = await readFile(path.join(world, 'tui-up-source.txt'), 'utf8');
       need(landed && got === payload, 'the uploaded bytes must match');
       send('\x1bOR'); // F3 hides the panel
-      await waitNext((fr) => !tuiHas(fr, 'Transfers'), 'the panel hidden');
+      await waitNext((fr) => !tuiHas(fr, 'File transfers'), 'the panel hidden');
       send('\x1b[B\x1b[B\x1b[B\x1b[B'); // walk to up-source.txt (last row)
       send('d');
       await waitNext((fr) => tuiHas(fr, 'Download'), 'the download prompt');
@@ -3083,13 +3086,13 @@ async function tuiBattery() {
       // both rows settle done before the exit — the guard then asks only
       // about the session's sources (a running transfer is its first rung)
       send('\x1bOR'); // F3 brings the panel back
-      await waitNext((fr) => tuiHas(fr, 'Transfers') && (fr.lines || []).filter((l) => l.includes('done')).length >= 2, 'both transfer rows done');
+      await waitNext((fr) => tuiHas(fr, 'File transfers') && (fr.lines || []).filter((l) => l.includes('Done')).length >= 2, 'both transfer rows done');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'upload lands with exact bytes, panel shows then hides, download round-trips, both rows settle done';
     });
   });
 
-  await verify({ id: 'TUI-06', area: 'tui', action: 'Marks: Ctrl+click seats multi-selection, Del speaks the count', ds: 'local FS', scenario: 'two synthesized Ctrl+clicks (the SGR modifier bit over pipes) mark two rows, and Del answers "Delete 2 item(s)?" naming both victims — Cancel keeps both files on disk', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-06', area: 'tui', action: 'Marks: Ctrl+click seats multi-selection, Del speaks the count', ds: 'local FS', scenario: 'two synthesized Ctrl+clicks (the SGR modifier bit over pipes) mark two rows, and Del answers "Delete 2 items?" naming both victims — Cancel keeps both files on disk', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
       await seatLegacy(send, waitNext); // the empty session seats on demand
       const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'gamma.md'), 'the boot listing');
@@ -3099,10 +3102,10 @@ async function tuiBattery() {
       send('\x1b[<16;' + (b.x + 1) + ';' + (b.y + 1) + 'M'); // Ctrl+click marks
       send('\x1b[<16;' + (g.x + 1) + ';' + (g.y + 1) + 'M');
       send('\x1b[3~');
-      const confirm = await waitNext((fr) => tuiHas(fr, 'Delete 2 item(s)?'), 'the two-victim confirm');
+      const confirm = await waitNext((fr) => tuiHas(fr, 'Delete 2 items?'), 'the two-victim confirm');
       need(tuiHas(confirm, 'beta.bin') && tuiHas(confirm, 'gamma.md'), 'the confirm must name both victims');
       send('\r'); // Cancel
-      await waitNext((fr) => !tuiHas(fr, 'Delete 2 item(s)?'), 'the dialog closed');
+      await waitNext((fr) => !tuiHas(fr, 'Delete 2 items?'), 'the dialog closed');
       need(fs.existsSync(path.join(world, 'beta.bin')) && fs.existsSync(path.join(world, 'gamma.md')), 'Cancel must keep both files on disk');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'Ctrl+click marks over pipes, the count dialog speaks two, Cancel is honest';
@@ -3182,7 +3185,7 @@ async function tuiBattery() {
       // Wheel the Objects pane (positional — no focus seat needed)
       // to the FLOOR of the list (the run-minted tail) and take the
       // click off the clamped fold — the drift law is below.
-      let bk = await waitNext((fr) => (fr.lines[0] || '').includes('tuis3 › buckets') && (fr.lines || []).some((l) => l.includes('▸ ')), 'the bucket list');
+      let bk = await waitNext((fr) => (fr.lines[0] || '').includes('tuis3 › Buckets') && (fr.lines || []).some((l) => l.includes('▸ ')), 'the bucket list');
       for (let w = 0; w < 32; w++) {
         send('\x1b[<65;50;10M'); // wheel down inside the Objects pane — to the FLOOR
         bk = await waitNext(() => true, 'the wheeled fold', 2000);
@@ -3286,7 +3289,7 @@ async function tuiBattery() {
       // Wheel the Objects pane (positional — no focus seat needed)
       // to the FLOOR of the list (the run-minted tail) and take the
       // click off the clamped fold — the drift law is below.
-      let bk = await waitNext((fr) => (fr.lines[0] || '').includes('tuis3 › buckets') && (fr.lines || []).some((l) => l.includes('▸ ')), 'the bucket list');
+      let bk = await waitNext((fr) => (fr.lines[0] || '').includes('tuis3 › Buckets') && (fr.lines || []).some((l) => l.includes('▸ ')), 'the bucket list');
       for (let w = 0; w < 32; w++) {
         send('\x1b[<65;50;10M'); // wheel down inside the Objects pane — to the FLOOR
         bk = await waitNext(() => true, 'the wheeled fold', 2000);
@@ -3323,7 +3326,7 @@ async function tuiBattery() {
       send(up + '\r');
       await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt'), 'the uploaded row or panel');
       send('\x1bOR'); // F3 hides the transfers panel
-      const upf = await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt') && !tuiHas(fr, 'Transfers'), 'the row with the panel hidden');
+      const upf = await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt') && !tuiHas(fr, 'File transfers'), 'the row with the panel hidden');
       let urow = null;
       for (let y = 0; y < (upf.lines || []).length; y++) {
         const idx = (upf.lines[y] || '').indexOf('tui-s3-up.txt');
@@ -3342,7 +3345,7 @@ async function tuiBattery() {
       // the paste answers with its own flash and reload; in a full battery
       // the bucket root carries 30-odd rows and the twin sorts below
       // the fold — the live filter narrows the listing until it renders
-      await waitNext((fr) => tuiHas(fr, 'pasted 1 item(s)'), 'the paste flash');
+      await waitNext((fr) => tuiHas(fr, 'pasted 1 item'), 'the paste flash');
       send('/tui-s3-up');
       await waitNext((fr) => tuiHas(fr, 'tui-s3-up.txt'), 'the pasted twin filtered into view');
       send('\r'); // Enter commits the filter closed
@@ -3376,13 +3379,13 @@ async function tuiBattery() {
       await waitNext((fr) => tuiHas(fr, 'Upload'), 'the upload prompt');
       send('\x15');
       send(up + '\r');
-      await waitNext((fr) => tuiHas(fr, 'Transfers'), 'the panel carrying the seeded row');
+      await waitNext((fr) => tuiHas(fr, 'File transfers'), 'the panel carrying the seeded row');
       send('\x1bOR'); // F3 hides it
-      await waitNext((fr) => !tuiHas(fr, 'Transfers'), 'F3 hides the panel');
+      await waitNext((fr) => !tuiHas(fr, 'File transfers'), 'F3 hides the panel');
       send(':xfers\r');
-      await waitNext((fr) => tuiHas(fr, 'Transfers'), ':xfers brings the panel back');
+      await waitNext((fr) => tuiHas(fr, 'File transfers'), ':xfers brings the panel back');
       send(':xfers\r');
-      await waitNext((fr) => !tuiHas(fr, 'Transfers'), ':xfers hides it again');
+      await waitNext((fr) => !tuiHas(fr, 'File transfers'), ':xfers hides it again');
       send(':help\r');
       const help = await waitNext((fr) => tuiHas(fr, 'Keys'), 'the help modal');
       need(tuiHas(help, ':cd') && tuiHas(help, ':mkdir') && tuiHas(help, 'argument: NAME'), ':help must open the sheet on its Commands page: ' + (help.lines || []).join(' / ').slice(0, 300));
@@ -3781,21 +3784,21 @@ async function tuiBattery() {
       await waitNext((fr) => tuiHas(fr, 'Upload'), 'the upload prompt');
       send('\x15');
       send(up + '\r');
-      await waitNext((fr) => tuiHas(fr, 'Transfers') && tuiHas(fr, 'tui-tasks-seed.txt') && tuiHas(fr, 'done'), 'the upload row done');
+      await waitNext((fr) => tuiHas(fr, 'File transfers') && tuiHas(fr, 'tui-tasks-seed.txt') && tuiHas(fr, 'Done'), 'the upload row done');
       send('\x1b[17~'); // F6
-      await waitNext((fr) => tuiHas(fr, 'Tasks') && tuiHas(fr, 'tui-tasks-seed.txt'), 'the tasks panel carrying the job');
+      await waitNext((fr) => tuiHas(fr, 'Running tasks') && tuiHas(fr, 'tui-tasks-seed.txt'), 'the tasks panel carrying the job');
       send('\x1b[17~');
-      await waitNext((fr) => !tuiHas(fr, 'Tasks'), 'F6 closes the panel');
+      await waitNext((fr) => !tuiHas(fr, 'Running tasks'), 'F6 closes the panel');
       send(':tasks\r');
-      await waitNext((fr) => tuiHas(fr, 'Tasks'), ':tasks opens the panel');
+      await waitNext((fr) => tuiHas(fr, 'Running tasks'), ':tasks opens the panel');
       send(':clear-tasks\r');
       // both managers drop the finished job: the transfers panel goes with
       // its last row at once; the tasks panel empties (a live re-list the
       // landing upload triggered may still be a running row for a moment —
       // the clear never touches running work) and :tasks closes it
-      await waitNext((fr) => !tuiHas(fr, 'Transfers') && tuiHas(fr, 'beta.bin'), 'the transfers panel gone with its rows');
+      await waitNext((fr) => !tuiHas(fr, 'File transfers') && tuiHas(fr, 'beta.bin'), 'the transfers panel gone with its rows');
       send(':tasks\r');
-      const gone = await waitNext((fr) => !tuiHas(fr, 'Tasks') && !tuiHas(fr, 'Transfers') && tuiHas(fr, 'beta.bin'), 'both panels closed');
+      const gone = await waitNext((fr) => !tuiHas(fr, 'Running tasks') && !tuiHas(fr, 'File transfers') && tuiHas(fr, 'beta.bin'), 'both panels closed');
       need(gone.w === 100 && gone.h === 24, 'geometry ' + gone.w + 'x' + gone.h + ' != 100x24');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'F6 / :tasks toggle the tasks panel over the finished job, :clear-tasks drops it from both managers';
@@ -3867,7 +3870,7 @@ async function tuiBattery() {
     return 'fresh install asks with the desktop\'s terms, Esc inert, I accept records face tui and unlocks, the next boot skips the gate, I decline locks the face with Exit alone and writes nothing, the boot after asks again';
   });
 
-  await verify({ id: 'TUI-20', area: 'tui', action: 'Settings sheet: F12 and :settings, six pages under Alt/Ctrl + Left/Right, the unsaved-changes guard, Save applies the glyph set at once', ds: 'local FS', scenario: 'F12 opens the Settings sheet on Appearance with its title, Cancel and the page-turn hint, Esc closes a clean sheet and :settings opens it again; Alt+Right walks File transfers (the conflict policy), Network (the timeouts), Transfer engine (the multipart knobs), Logging (the log-file rows) and Security (the secure-storage toggle with the honest "OS keyring unavailable" under S3B_NO_KEYRING=1), Ctrl+Right wraps to Appearance, Alt+Left and Ctrl+Left walk back; Right on the Glyphs choice stages "ASCII (7-bit)" and the status line swaps the hint for "• unsaved changes", Esc on the dirty sheet asks "Discard unsaved changes?" (one dialog on the frame — the sheet leaves it for the confirm) where Enter rides the focused Cancel and the sheet returns with the draft, and Tab ×3 + Enter (the keys walk the footer to Save) closes the sheet with "✓ Settings saved" on a frame that is now PURE ASCII (folders draw ">", the check "*", the rail badge "#", the dash "-"), tuiprefs.json storing glyphs=ascii, the reopened sheet reading the stored value back clean. The page-fold, the busy rest, the failed store and the security toggle are pinned hermetically by TestSettingsSheetGrammar, TestSettingsSecurityAndLogging and TestSettingsShowsStoredValues', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-20', area: 'tui', action: 'Settings sheet: F12 and :settings, six pages under Alt/Ctrl + Left/Right, the unsaved-changes guard, Save applies the glyph set at once', ds: 'local FS', scenario: 'F12 opens the Settings sheet on Appearance with its title, Cancel and the page-turn hint, Esc closes a clean sheet and :settings opens it again; Alt+Right walks File transfers (the conflict policy), Network (the timeouts), Transfer engine (the multipart knobs), Logging (the log-file rows) and Security (the secure-storage toggle with the honest "OS keyring unavailable" under S3B_NO_KEYRING=1), Ctrl+Right wraps to Appearance, Alt+Left and Ctrl+Left walk back; Tab leaves the Language row for Glyphs (the row above it — TUI-27\'s) and Right on the Glyphs choice stages "ASCII (7-bit)" and the status line swaps the hint for "• unsaved changes", Esc on the dirty sheet asks "Discard unsaved changes?" (one dialog on the frame — the sheet leaves it for the confirm) where Enter rides the focused Cancel and the sheet returns with the draft, and Tab ×3 + Enter (the keys walk the footer to Save) closes the sheet with "✓ Settings saved" on a frame that is now PURE ASCII (folders draw ">", the check "*", the rail badge "#", the dash "-"), tuiprefs.json storing glyphs=ascii, the reopened sheet reading the stored value back clean. The page-fold, the busy rest, the failed store and the security toggle are pinned hermetically by TestSettingsSheetGrammar, TestSettingsSecurityAndLogging and TestSettingsShowsStoredValues', face: 'TUI' }, async () => {
     const scfg = path.join(ART, 'tui-settings-config');
     await rm(scfg, { recursive: true, force: true });
     await mkdir(scfg, { recursive: true });
@@ -3906,6 +3909,8 @@ async function tuiBattery() {
       await waitNext((fr) => tuiHas(fr, 'Save logs to file') && !tuiHas(fr, 'Secure storage (data at rest)'), 'Ctrl+Left to Logging');
       send('\x1b[1;3C\x1b[1;3C'); // Alt+Right twice: Logging -> Security -> Appearance
       await waitNext((fr) => tuiHas(fr, 'Auto (locale)') && !tuiHas(fr, 'Secure storage (data at rest)'), 'back on Appearance');
+      send('\t'); // Language -> Glyphs: the language row sits above it
+      await sleep(60);
       send('\x1b[C\x1b[C'); // Right on the Glyphs choice: Auto -> Unicode -> ASCII (7-bit)
       const dirty = await waitNext((fr) => tuiHas(fr, 'ASCII (7-bit)') && tuiHas(fr, 'unsaved changes'), 'the staged glyph change');
       need(!tuiHas(dirty, 'turns the pages'), 'an unsaved draft must replace the page-turn hint with its marker');
@@ -3980,7 +3985,7 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-22', area: 'tui', action: 'Source editor on S3 against MinIO: the bucket picker lists the account, Test dials the typed bucket, Save seats a bucket-scoped S3 source, :copy-url presigns the selected row', ds: 'S3 (MinIO)', scenario: 'the editor\'s S3 page takes the connection by keyboard — the name, the endpoint, the region, the keys — and Space flips "Path-style addressing" on; Down on the empty Bucket dials the account (ListBuckets — "N bucket(s) visible") with the list open, typing narrows it and Enter seats the bucket; a mouse press on Test answers the service\'s own verdict "connected — bucket <name> accessible" (a HEAD on the typed bucket), Save seats the source — the header crumb "NAME › s3://bucket", the seeded tui/ folder listed, "✓ Source saved" — and :copy-url on the selected folder row answers "✓ Copied 1 URL" (the presigned address on the clipboard seam); :source-remove drops it and the face re-homes. The masked-secret dial, the Split verb and the account-wide picker are pinned hermetically by TestSourceEditorTestPickAndSave', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-22', area: 'tui', action: 'Source editor on S3 against MinIO: the bucket picker lists the account, Test dials the typed bucket, Save seats a bucket-scoped S3 source, :copy-url presigns the selected row', ds: 'S3 (MinIO)', scenario: 'the editor\'s S3 page takes the connection by keyboard — the name, the endpoint, the region, the keys — and Space flips "Path-style addressing" on; Down on the empty Bucket dials the account (ListBuckets — "N buckets visible") with the list open, typing narrows it and Enter seats the bucket; a mouse press on Test answers the service\'s own verdict "connected — bucket <name> accessible" (a HEAD on the typed bucket), Save seats the source — the header crumb "NAME › s3://bucket", the seeded tui/ folder listed, "✓ Source saved" — and :copy-url on the selected folder row answers "✓ Copied 1 URL" (the presigned address on the clipboard seam); :source-remove drops it and the face re-homes. The masked-secret dial, the Split verb and the account-wide picker are pinned hermetically by TestSourceEditorTestPickAndSave', face: 'TUI' }, async () => {
     const NAME = 'tui22';
     // seed: idempotent — TUI-08 usually owns tuis3 and the bucket, a solo
     // run gets them here; the object is re-seeded every run
@@ -4024,7 +4029,7 @@ async function tuiBattery() {
       send('\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A'); // Up x6: back to Bucket
       await sleep(60);
       send('\x1b[B'); // Down on the empty Bucket dials the account's bucket list
-      await waitNext((fr) => tuiHas(fr, 'bucket(s) visible'), 'the account\'s bucket list', 20000);
+      await waitNext((fr) => (fr.lines || []).some((l) => /\d+ buckets? visible/.test(l)), 'the account\'s bucket list', 20000);
       send(BUCKET); // the open list filters as it is typed
       await sleep(120);
       send('\r'); // Enter seats the first match and closes the list
@@ -4075,7 +4080,7 @@ async function tuiBattery() {
       send('\r'); // Path -> New password
       await sleep(60);
       send('\r'); // Save with an empty password — the face's own refusal
-      const pw = await waitNext((fr) => tuiHas(fr, 'a password is required to encrypt the profile file'), 'the empty-password refusal');
+      const pw = await waitNext((fr) => tuiHas(fr, 'A password is required to encrypt the profile file'), 'the empty-password refusal');
       need(tuiHas(pw, 'Save profile file as') && !tuiHas(pw, 'Profile file saved'), 'the form must stay under its refusal');
       send('hunter2\r'); // the password, Enter -> Save
       const saved = await waitNext((fr) => tuiHas(fr, 'Profile file saved: profile.s3bprofile') && (fr.lines[0] || '').includes('profile: profile') && tuiHas(fr, 'beta.bin'), 'the saved profile file', 15000);
@@ -4256,6 +4261,80 @@ async function tuiBattery() {
       await rm(path.join(world, FA), { force: true });
       await rm(path.join(world, FB), { force: true });
     }
+  });
+
+  // TUI-27 — the language row end to end on three boots of one fresh
+  // installation: the rig's own English default is lifted per boot.
+  // The oracles are the dictionaries' own words (the frame shows them;
+  // i18n_test.go pins every key in every language).
+  await verify({ id: 'TUI-27', area: 'tui', action: 'Languages: the face, the first-launch gate and the Settings sheet in the seated language, S3B_TUI_LANG at boot, the Settings Language row switching the whole face at once and storing the choice, the stored choice outliving the boot', ds: 'local FS', scenario: 'the rig boots every TUI row in English whatever the machine\'s locale (S3B_TUI_LANG=en — the override the operator has too); a fresh install under S3B_TUI_LANG=fi boots behind the gate IN FINNISH — "Lisenssin hyväksyntä", the four terms and the license line in Finnish, Hyväksyn the focused default and En hyväksy beside it, never a cancel — Enter records the acceptance and the face that comes up is Finnish throughout: the rail "Tietolähteet", the listing "Objektit" with Nimi / Koko / Muokattu, the empty-rail greeting "Ei vielä tietolähteitä"; F12 opens "Asetukset" with its three buttons (Palauta oletukset, Peruuta, Tallenna) and the Language row — Kieli reading "Automaattinen (lokaali)", nothing stored yet — focused; Right stages "English" under "tallentamattomia muutoksia" (the draft applies nothing until Save), and a mouse press on Tallenna switches the WHOLE face at once — the rail "Sources", the listing "Objects" with Name / Size / Modified and the toast itself in English ("✓ Settings saved") — tuiprefs.json carrying lang=en; the next boot of the same installation with the override absent skips the gate and comes up English from the stored choice; a boot under S3B_TUI_LANG=sv answers the override over the stored choice (Datakällor, Objekt with Namn, "Inga datakällor ännu") while its Settings sheet\'s Language row still reads the stored "English" — the row is the preference file — and the override decides the BOOT only: Right stages "Suomi" and Save switches the face to Finnish at once under the standing Swedish override (Tietolähteet, Objektit with Nimi, the toast "Asetukset tallennettu", tuiprefs.json lang=fi) — a Save that changed nothing visible would be the surprise; every quit here is a clean session\'s (Ctrl+Q and :q exit 0, no guard). The dictionaries (every key in every language, the placeholders, the paucal forms), the resolve order (the boot\'s and the sheet\'s) and the layout of every window in all fifteen languages are pinned hermetically by TestEveryKeyInEveryLanguage, TestResolve, TestResolveSaved, TestDetect, TestBootSeatsStoredLanguage, TestSettingsLanguageSwitch and TestEveryLanguageLaysOut', face: 'TUI' }, async () => {
+    const langCfg = path.join(ART, 'tui-lang-config');
+    await rm(langCfg, { recursive: true, force: true });
+    await mkdir(langCfg, { recursive: true });
+    // A — a fresh install under the Finnish override: the gate, the face
+    // and the Settings sheet in Finnish; Save switches the face
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      const gateFi = (fr) => tuiHas(fr, 'Lisenssin hyväksyntä') && tuiHas(fr, 'Hyväksyn') && tuiHas(fr, 'En hyväksy');
+      const g = await waitNext(gateFi, 'the first-launch gate in Finnish', 15000);
+      const gateText = (g.lines || []).map((l) => l.replace(/[│╭╮╰╯─]/g, ' ')).join(' ').replace(/\s+/g, ' ');
+      for (const want of ['Ennen kuin sovellus avautuu, lue ehdot, joilla tämä ohjelmisto on lisensoitu.', 'Vain sisäiseen käyttöön — omassa organisaatiossasi.', 'Koko lisenssiteksti on näiden ehtojen auktoritatiivinen versio.', 'PolyForm Internal Use License 1.0.0.']) {
+        need(gateText.includes(want), 'the Finnish gate must carry ' + JSON.stringify(want) + ': ' + (g.lines || []).join(' / ').slice(0, 400));
+      }
+      need(!tuiHas(g, 'License acceptance') && !tuiHas(g, 'I accept'), 'no English word may leak onto the Finnish gate: ' + (g.lines || []).join(' / ').slice(0, 300));
+      need(tuiFooter(g, ['En hyväksy', 'Hyväksyn']) && !tuiHas(g, 'Peruuta'), 'the gate must offer En hyväksy and Hyväksyn — never a cancel: ' + (g.lines || []).join(' / ').slice(0, 300));
+      send('\r'); // Enter rides the focused Hyväksyn
+      const fi = await waitNext((fr) => tuiHas(fr, 'Lisenssi hyväksytty') && !tuiHas(fr, 'Hyväksyn') && tuiHas(fr, 'Tietolähteet') && tuiHas(fr, 'Objektit'), 'the unlocked face in Finnish');
+      need(tuiHas(fi, 'Nimi') && tuiHas(fi, 'Koko') && tuiHas(fi, 'Muokattu'), 'the listing chrome must be Finnish: ' + (fi.lines || []).join(' / ').slice(0, 300));
+      need(!tuiHas(fi, 'Sources') && !tuiHas(fi, 'Objects') && !tuiHas(fi, 'Modified'), 'no English word may survive on the Finnish face: ' + (fi.lines || []).join(' / ').slice(0, 300));
+      await waitNext((fr) => tuiHas(fr, 'Ei vielä tietolähteitä') && !tuiHas(fr, 'Lisenssi hyväksytty'), 'the empty-rail greeting in Finnish after the toast', 12000);
+      send('\x1b[24~'); // F12
+      const sheet = await waitNext((fr) => tuiHas(fr, 'Asetukset') && tuiHas(fr, 'Palauta oletukset') && tuiHas(fr, 'Tallenna'), 'the Settings sheet in Finnish');
+      need(tuiFooter(sheet, ['Palauta oletukset', 'Peruuta', 'Tallenna']) && tuiHas(sheet, 'koko käyttöliittymän kieli'), 'the sheet must carry its three buttons and the language hint: ' + (sheet.lines || []).join(' / ').slice(0, 300));
+      need(tuiNameRow(sheet, 'Kieli').includes('Automaattinen (lokaali)'), 'the Language row must read Auto (nothing stored yet): ' + tuiNameRow(sheet, 'Kieli'));
+      send('\x1b[C'); // Right on the focused Language choice: Auto -> English (the first language after it)
+      const staged = await waitNext((fr) => tuiNameRow(fr, 'Kieli').includes('English') && tuiHas(fr, 'tallentamattomia muutoksia'), 'the staged language');
+      need(tuiHas(staged, 'Tallenna') && !tuiHas(staged, 'Asetukset tallennettu'), 'the draft must keep the sheet open — nothing applies before Save');
+      need(tuiBtn(staged, send, 'Tallenna'), 'the Save button must be on the frame');
+      const switched = await waitNext((fr) => tuiHas(fr, 'Settings saved') && tuiHas(fr, 'Sources') && tuiHas(fr, 'Objects') && tuiHas(fr, 'Name') && tuiHas(fr, 'Modified') && !tuiHas(fr, 'Tallenna'), 'the face switched to English on Save');
+      need(!tuiHas(switched, 'Tietolähteet') && !tuiHas(switched, 'Objektit') && !tuiHas(switched, 'f1 ohje') && !tuiHas(switched, 'Asetukset'), 'no Finnish word may survive the switch: ' + (switched.lines || []).join(' / ').slice(0, 300));
+      await waitNext((fr) => tuiHas(fr, 'No sources yet') && tuiHas(fr, 'Name') && tuiHas(fr, 'Size') && !tuiHas(fr, 'Settings saved'), 'the greeting and the column heads in English after the toast', 12000);
+      send(':q\r'); // a clean session: no guard
+      const code = await waitForExit();
+      need(code === 0, ':q on a clean session must exit 0, got ' + code);
+    }, ['tui'], { S3B_CONFIG: langCfg, S3B_TUI_LANG: 'fi' });
+    const prefs = JSON.parse(await readFile(path.join(langCfg, 'tuiprefs.json'), 'utf8'));
+    need(prefs.lang === 'en', 'tuiprefs.json must store the chosen language: ' + JSON.stringify(prefs));
+    // B — the stored choice outlives the boot (the override lifted)
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      const en = await waitNext((fr) => tuiHas(fr, 'No sources yet') && tuiHas(fr, 'Sources') && tuiHas(fr, 'Objects') && tuiHas(fr, 'Name'), 'the face in English from the stored choice', 15000);
+      need(!tuiHas(en, 'Hyväksyn') && !tuiHas(en, 'Tietolähteet') && !tuiHas(en, 'Objektit'), 'the gate is skipped and no Finnish word shows: ' + (en.lines || []).join(' / ').slice(0, 300));
+      send('\x11'); // Ctrl+Q on a clean session quits now
+      const code = await waitForExit();
+      need(code === 0, 'Ctrl+Q on a clean session must exit 0, got ' + code);
+    }, ['tui'], { S3B_CONFIG: langCfg, S3B_TUI_LANG: '' });
+    // C — the override outranks the stored choice at boot; the sheet
+    // shows the stored truth, and a saved choice seats the session anyway
+    // (the override decided the boot, nothing else)
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      const sv = await waitNext((fr) => tuiHas(fr, 'Inga datakällor ännu') && tuiHas(fr, 'Datakällor') && tuiHas(fr, 'Objekt') && tuiHas(fr, 'Namn'), 'the face in Swedish under the override', 15000);
+      need(!tuiHas(sv, 'Sources') && !tuiHas(sv, 'No sources yet'), 'the override must outrank the stored English: ' + (sv.lines || []).join(' / ').slice(0, 300));
+      send('\x1b[24~'); // F12
+      const sheet = await waitNext((fr) => tuiHas(fr, 'Inställningar') && tuiHas(fr, 'Spara') && tuiHas(fr, 'Återställ till standard'), 'the Settings sheet in Swedish');
+      need(tuiNameRow(sheet, 'Språk').includes('English'), 'the Language row must read the stored choice, not the override: ' + tuiNameRow(sheet, 'Språk'));
+      send('\x1b[C'); // Right on the focused Language row: English -> Suomi
+      const stagedSv = await waitNext((fr) => tuiNameRow(fr, 'Språk').includes('Suomi'), 'the staged language under the override');
+      need(tuiHas(stagedSv, 'Spara') && !tuiHas(stagedSv, 'Inställningarna sparades'), 'the draft must keep the sheet open and apply nothing before Save: ' + (stagedSv.lines || []).join(' / ').slice(0, 300));
+      need(tuiBtn(stagedSv, send, 'Spara'), 'the Save button must be on the frame');
+      const toFi = await waitNext((fr) => tuiHas(fr, 'Asetukset tallennettu') && tuiHas(fr, 'Tietolähteet') && tuiHas(fr, 'Objektit') && tuiHas(fr, 'Nimi') && !tuiHas(fr, 'Spara'), 'the face switched to Finnish on Save under the Swedish override');
+      need(!tuiHas(toFi, 'Datakällor') && !tuiHas(toFi, ' Objekt ') && !tuiHas(toFi, 'Inställningar'), 'no Swedish word may survive the switch: ' + (toFi.lines || []).join(' / ').slice(0, 300));
+      await waitNext((fr) => tuiHas(fr, 'Ei vielä tietolähteitä') && !tuiHas(fr, 'Asetukset tallennettu'), 'the Finnish greeting after the toast', 12000);
+      send('\x11'); // Ctrl+Q on a clean session quits now
+      const code = await waitForExit();
+      need(code === 0, 'Ctrl+Q on a clean session must exit 0, got ' + code);
+    }, ['tui'], { S3B_CONFIG: langCfg, S3B_TUI_LANG: 'sv' });
+    const prefsFi = JSON.parse(await readFile(path.join(langCfg, 'tuiprefs.json'), 'utf8'));
+    need(prefsFi.lang === 'fi', 'the choice saved under the override must be stored: ' + JSON.stringify(prefsFi));
+    return 'the gate, the face and the Settings sheet answer S3B_TUI_LANG=fi in Finnish with no English leak, the Language row stages English and Save switches the whole face at once and stores lang=en, the stored choice boots English with the override lifted, S3B_TUI_LANG=sv outranks the stored choice at boot while the sheet reads the stored truth, and a choice saved under the standing override seats the session at once (lang=fi stored)';
   });
 
 }

@@ -2,9 +2,9 @@ package tui
 
 import (
 	"context"
-	"errors"
 	"time"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
 )
 
@@ -45,11 +45,15 @@ func boot(app *App, version string, seed func(svc *api.App)) (*api.App, *Browser
 	if seed != nil {
 		seed(svc)
 	}
-	b := NewBrowser(app, svc, version)
-	b.prefs = svc.GetTUISettings()
-	if ascii, forced := b.prefs.GlyphsMode(); forced {
+	prefs := svc.GetTUISettings()
+	// the stored language and glyph set are seated before the first
+	// compose: the rail's rows and the titles bake their words in
+	i18n.SetLang(i18n.Resolve(prefs.Lang))
+	if ascii, forced := prefs.GlyphsMode(); forced {
 		setGlyphSet(ascii) // a pinned glyph set outranks the locale's
 	}
+	b := NewBrowser(app, svc, version)
+	b.prefs = prefs
 	app.SetRoot(b)
 	api.SetClipboardTextSink(b.clipboardText)
 	if st := svc.GetLicenseState(); st.Required {
@@ -83,7 +87,7 @@ const shutdownBudget = 15 * time.Second
 // errDesktopOnly answers the native file dialogs the service offers the
 // desktop face: a terminal has no file chooser, the face prompts for a
 // path instead — never a silent nil, never a shell that is not there.
-var errDesktopOnly = errors.New("file dialogs are desktop-only — enter the path instead")
+var errDesktopOnly = faceRefusal("tui.err.desktopOnly")
 
 // installSeams seats every desktop-shell road the service knows:
 // the event bus (one mailbox, drained on the loop), the editor launcher

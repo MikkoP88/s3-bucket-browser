@@ -1,6 +1,10 @@
 package tui
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
+)
 
 // ── Form ──────────────────────────────────────────────────────────────────
 
@@ -127,13 +131,17 @@ func (fd *Field) refilter() {
 // commit reads them at commit time, never a value captured earlier.
 type Form struct {
 	BaseWidget
+	// LabelW is the label column's width; 0 asks for the widest label
+	// among the visible fields (autoLabelW) — the column that fits every
+	// language's longest label whole.
 	LabelW int
 	Fields []*Field
 	// HintW is the width the field hints wrap at — the dialog's nominal
 	// inner width, so every screen wide enough lays the rows out the same
-	// way and the fold reserves what the wrap takes (a narrower screen
-	// cuts the wrapped rows at its edge). 0 paints a hint as one row,
-	// cut with an ellipsis.
+	// way and the fold reserves what the wrap takes. A narrower terminal
+	// narrows the wrap with the box (fitHints) and the dialog's height
+	// follows — a hint is never cut. 0 paints a hint as one row, cut with
+	// an ellipsis.
 	HintW int
 
 	// OnLeave: the walk ran off the last (forward) or first field — the
@@ -145,10 +153,11 @@ type Form struct {
 	OnSubmit func()
 	OnTake   func()
 
-	sel  int         // the focused field; -1 = the buttons hold the keys
-	off  int         // the fold's first field
-	rowY map[int]int // field → screen row of the last Draw (hit tests)
-	last [2]int      // the last Draw's value column (x, w) for the dropdown
+	sel   int         // the focused field; -1 = the buttons hold the keys
+	off   int         // the fold's first field
+	rowY  map[int]int // field → screen row of the last Draw (hit tests)
+	last  [2]int      // the last Draw's value column (x, w) for the dropdown
+	hintW int         // the wrap width in effect: HintW narrowed to the form's own width
 }
 
 func NewForm() *Form {
@@ -651,12 +660,53 @@ func (f *Form) rows(fd *Field) int {
 // hintLines is a hint's painted rows: wrapped at HintW when the form
 // names one (the dialog's nominal width — the same rows on every screen
 // wide enough, and the count the fold and the dialog's height reserve),
-// else the one row the painter cuts at the edge.
+// narrowed to the form's own width on a narrower terminal (fitHints — a
+// dialog's Measure sizes the box to these rows), else the one row the
+// painter cuts at the edge.
 func (f *Form) hintLines(fd *Field) []string {
-	if f.HintW <= 0 {
+	hw := f.hintW
+	if hw <= 0 {
+		hw = f.HintW
+	}
+	if hw <= 0 {
 		return []string{fd.Hint}
 	}
-	return wrapText(fd.Hint, f.HintW)
+	return wrapText(fd.Hint, hw)
+}
+
+// fitHints narrows the wrap width to the form's actual width — the rows
+// a small terminal draws are the rows its dialog reserved (the dialog's
+// Measure runs this with the width it is about to be given, Draw runs it
+// with the width it got).
+func (f *Form) fitHints(w int) {
+	f.hintW = f.HintW
+	if f.HintW > 0 && w > 0 && w < f.HintW {
+		f.hintW = w
+	}
+}
+
+// Rows is the visible row count at the form's current hint width.
+func (f *Form) Rows() int {
+	n := 0
+	for _, fd := range f.Fields {
+		if !fd.Hidden {
+			n += f.rows(fd)
+		}
+	}
+	return n
+}
+
+// autoLabelW is the widest label among the visible fields — the same
+// column on every row and across the fold, so a language's longest label
+// is whole wherever the walk stands.
+func (f *Form) autoLabelW() int {
+	w := 0
+	for _, fd := range f.Fields {
+		if !fd.Hidden {
+			w = max(w, StringWidth(fd.Label))
+		}
+	}
+	return w
 }
 
 // clampFold keeps the focused field inside the fold.
@@ -691,13 +741,18 @@ func (f *Form) Draw(s *Screen) {
 	if w < 10 || h < 1 {
 		return
 	}
+	f.fitHints(w)
 	if f.off >= len(f.Fields) {
 		f.off = 0
 	}
 	f.rowY = map[int]int{}
 	f.clampFold(h)
+	lw := f.LabelW
+	if lw <= 0 {
+		lw = f.autoLabelW() // the language's own longest label whole
+	}
 	// the label column keeps at least 24 cells for the value column
-	lw := min(f.LabelW, max(w-24, 6))
+	lw = min(lw, max(w-24, 6))
 	vx, vw := x+lw+1, w-lw-1
 	f.last = [2]int{vx, vw}
 	yy, more := y, false
@@ -760,10 +815,10 @@ func (f *Form) drawField(s *Screen, i int, fd *Field, x, yy, w, lw, vx, vw int) 
 		if vw < 4 {
 			break
 		}
-		box, state := "[ ]", "off"
+		box, state := "[ ]", i18n.T("tui.toggle.off")
 		st := Style{Fg: theme.Bright}
 		if fd.On {
-			box, state, st = "[x]", "on", Style{Fg: theme.Ok}
+			box, state, st = "[x]", i18n.T("tui.toggle.on"), Style{Fg: theme.Ok}
 		}
 		if focused {
 			st.Bg = theme.SelBg

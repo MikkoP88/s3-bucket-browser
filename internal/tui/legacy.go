@@ -1,9 +1,9 @@
 package tui
 
 import (
-	"errors"
 	"fmt"
 
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
 
@@ -17,7 +17,7 @@ import (
 
 // errNoLegacy answers :import-legacy on a machine without a
 // profiles.json or with an empty one.
-var errNoLegacy = errors.New("no legacy sources found in profiles.json")
+var errNoLegacy = faceRefusal("tui.legacy.none")
 
 // legacySources reads the CLI-era store read-only (profile.Load honors
 // S3B_CONFIG; a missing file is an empty store).
@@ -51,12 +51,8 @@ func (b *Browser) importLegacy() {
 		n = len(srcs)
 		return nil
 	}, func(err error) {
-		if errors.Is(err, errNoLegacy) {
-			b.flash(string(glCross)+" "+errNoLegacy.Error(), false)
-			return
-		}
 		if err != nil {
-			b.fail(err)
+			b.flash(string(glCross)+" "+faceText(err), false)
 			return
 		}
 		b.legacyN = 0
@@ -66,6 +62,6 @@ func (b *Browser) importLegacy() {
 		} else {
 			b.reload()
 		}
-		b.flash(fmt.Sprintf("%s imported %d source(s) %s session only until saved to a profile file", string(glCheck), n, glDash), true)
+		b.flash(fmt.Sprintf("%s %s %s", string(glCheck), i18n.N("tui.legacy.imported", n), i18n.T("tui.legacy.sessionOnly")), true)
 	})
 }

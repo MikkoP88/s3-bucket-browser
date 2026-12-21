@@ -3,6 +3,8 @@ package tui
 import (
 	"os"
 	"strings"
+
+	"github.com/MikkoP88/s3-bucket-browser/internal/tui/i18n"
 )
 
 // The design language: modern terminal minimalism in the newest CLI
@@ -142,6 +144,7 @@ func setGlyphSet(ascii bool) {
 			"✓", string(glCheck), "✗", string(glCross), "×", glTimes, "›", glCrumb,
 			"↑", glUp, "↓", glDown, "↔", glSwap, "→", "->", "‹", "<",
 		)
+		i18n.MapGlyphs(serviceGlyphs) // the translations' punctuation rides the same table
 		return
 	}
 	glTopLeft, glTopRight, glBotLeft, glBotRight = '╭', '╮', '╰', '╯'
@@ -157,6 +160,7 @@ func setGlyphSet(ascii bool) {
 		"ftp":    {Glyph: '◈', Color: theme.Warn},
 		"webdav": {Glyph: '◈', Color: theme.Info},
 	}
+	i18n.MapGlyphs(nil)
 }
 
 func init() { setGlyphSet(false) }
