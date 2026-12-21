@@ -659,7 +659,10 @@ func TestSettingsSecurityAndLogging(t *testing.T) {
 // TestSettingsHintsWrapWhole pins the sheet's nothing-cut law at the
 // battery's own 100x24: the desktop's longest label is whole on its row,
 // and every hint on every page wraps inside the sheet — each wrapped row
-// on the frame, no row of the sheet ending in the truncation marker.
+// on the frame, no label of the sheet ending in the truncation marker.
+// The law is the sheet's own words: a VALUE cell shows a window of a long
+// value (a path the environment hands the face — the desktop's text input
+// shows a window too), so the value column is outside it.
 func TestSettingsHintsWrapWhole(t *testing.T) {
 	app, b, _, _ := newLocalBrowser(t)
 	app.screen.Resize(100, 24)
@@ -683,11 +686,73 @@ func TestSettingsHintsWrapWhole(t *testing.T) {
 				}
 			}
 		}
+		vx := st.form.last[0] // the value column's screen x (the labels sit left of it)
+		if vx <= 0 {
+			t.Fatalf("%s: the form did not lay out its value column", st.pages[page].label)
+		}
 		for _, l := range sheet {
-			if strings.Contains(l, glyphEllipsis) {
-				t.Errorf("%s: nothing on the nominal sheet may be cut, got %q", st.pages[page].label, l)
+			if ellipsisCol(l) >= 0 && ellipsisCol(l) < vx {
+				t.Errorf("%s: nothing of the sheet's own words may be cut, got %q", st.pages[page].label, l)
 			}
 		}
 		closeSheet(app)
+	}
+}
+
+// ellipsisCol answers the cell column of a frame line's truncation
+// marker, -1 when the line carries none (a frame line's runes are its
+// cells — PlainLines skips the zero-width ones).
+func ellipsisCol(line string) int {
+	for i, r := range line {
+		if string(r) == glyphEllipsis {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestSettingsInfoValueWindow pins the value side of that law: an info
+// row carrying a path longer than its cell shows the cell's window with
+// the truncation marker — never a wrapped or a clipped row — and the
+// label beside it whole.
+func TestSettingsInfoValueWindow(t *testing.T) {
+	app, b, _, _ := newLocalBrowser(t)
+	app.screen.Resize(100, 24)
+	app.resizeRoot()
+	_, st := settingsSheet(t, app, b)
+	st.show(5)
+	lines := draw(t, app, b)
+	vx, vw := st.form.last[0], st.form.last[1]
+	var fd *Field
+	for _, f := range st.form.Fields {
+		if f.Label == "Editor workspace" {
+			fd = f
+		}
+	}
+	if fd == nil || fd.Kind != FieldInfo || fd.Text == "" {
+		t.Fatalf("the Security page must carry the Editor workspace info row: %+v", st.form.Fields)
+	}
+	row := -1
+	for i, l := range lines {
+		if strings.Contains(l, "Editor workspace") {
+			row = i
+		}
+	}
+	if row < 0 {
+		t.Fatalf("the Editor workspace row must be on the frame:\n%s", strings.Join(lines, "\n"))
+	}
+	cells := []rune(lines[row])
+	if c := ellipsisCol(lines[row]); c >= 0 && c < vx {
+		t.Fatalf("the label must be whole left of the value column:\n%s", lines[row])
+	}
+	got := string(cells[min(vx+1, len(cells)):])
+	if want := truncateFits(fd.Text, vw-2); !strings.HasPrefix(got, want) {
+		t.Fatalf("the info value must be its cell's window: got %q, want %q", got, want)
+	}
+	// A path the environment made longer than the cell shows the marker;
+	// a short one shows whole. Both are the law, so the pin follows the
+	// cell: the window is exactly truncateFits' answer either way.
+	if StringWidth(fd.Text) > vw-2 && !strings.Contains(got, glyphEllipsis) {
+		t.Fatalf("a value longer than its cell must carry the truncation marker: %q", got)
 	}
 }

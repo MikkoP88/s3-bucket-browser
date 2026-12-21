@@ -3109,7 +3109,7 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-07', area: 'tui', action: 'Alt+Enter properties and F1 help: the modal family', ds: 'local FS', scenario: 'Alt+Enter opens the Properties modal for the selected file (name, size and modified rows) and Esc closes it; F1 opens the Keys modal carrying the key map, and a lone Esc chunk — the per-chunk parser law — closes both', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-07', area: 'tui', action: 'Alt+Enter properties and F1 help: the modal family', ds: 'local FS', scenario: 'Alt+Enter opens the Properties modal for the selected file (name, size and modified rows) and Esc closes it; F1 opens the Help sheet on its Keys page — the key map by section (Navigate with Back in the history and Move the keys) with its fold status line — and a lone Esc chunk — the per-chunk parser law — closes both', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
       await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
@@ -3122,7 +3122,7 @@ async function tuiBattery() {
       await waitNext((fr) => !tuiHas(fr, 'Properties'), 'the modal closed');
       send('\x1bOP'); // F1
       const help = await waitNext((fr) => tuiHas(fr, 'Keys'), 'the keys modal');
-      need(tuiHas(help, 'rename'), 'the help modal must carry the key map');
+      need(tuiHas(help, 'Keys   Commands') && tuiHas(help, 'Back in the history') && tuiHas(help, 'Move the keys') && /fold/.test((help.lines || []).join('\n')), 'the help sheet must carry the key map by section with its fold status: ' + (help.lines || []).join(' / ').slice(0, 300));
       send('\x1b');
       await sleep(60);
       await waitNext((fr) => !tuiHas(fr, 'Keys'), 'the help modal closed');
@@ -3362,7 +3362,7 @@ async function tuiBattery() {
     return verdict + ' — both objects byte-pinned through the CLI face';
   });
 
-  await verify({ id: 'TUI-11', area: 'tui', action: 'Command bar verbs and the live re-list', ds: 'local FS', scenario: ':xfers toggles the transfers panel on and off (seeded by a real upload — the panel only draws over transfer rows, so the verb rides real state both directions), :help opens the keys modal carrying the map, an unknown verb answers its flash naming :help, and a file written on disk OUTSIDE the app appears in the listing after r — the listing is a live re-list, not a cached one', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-11', area: 'tui', action: 'Command bar verbs and the live re-list', ds: 'local FS', scenario: ':xfers toggles the transfers panel on and off (seeded by a real upload — the panel only draws over transfer rows, so the verb rides real state both directions), :help opens the Help sheet on its Commands page (the command bar\'s own table: :cd, :mkdir, the argument grammar), an unknown verb answers its flash naming :help, and a file written on disk OUTSIDE the app appears in the listing after r — the listing is a live re-list, not a cached one', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
       await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
@@ -3385,7 +3385,7 @@ async function tuiBattery() {
       await waitNext((fr) => !tuiHas(fr, 'Transfers'), ':xfers hides it again');
       send(':help\r');
       const help = await waitNext((fr) => tuiHas(fr, 'Keys'), 'the help modal');
-      need(tuiHas(help, 'rename'), 'the help modal must carry the key map');
+      need(tuiHas(help, ':cd') && tuiHas(help, ':mkdir') && tuiHas(help, 'argument: NAME'), ':help must open the sheet on its Commands page: ' + (help.lines || []).join(' / ').slice(0, 300));
       send('\x1b');
       await sleep(60);
       await waitNext((fr) => !tuiHas(fr, 'Keys'), 'the help modal closed');
@@ -4145,6 +4145,119 @@ async function tuiBattery() {
       return ':about\'s three pages turn under Alt + Left/Right, Copy URL answers the page\'s address, :license opens on its page with the recorded acceptance, :clear asks while the drawer is open (one dialog on the frame), Cancel keeps the drawer and Clear closes every drawer and re-seats lab';
     });
   });
+  await verify({ id: 'TUI-25', area: 'tui', action: 'F1 help sheet: the Keys page by section with the fold under End / Home, Ctrl+Right the Commands page, Ctrl+Right again wraps to Keys, Esc closes, :help opens the Commands page and Ctrl+Left turns back', ds: 'local FS', scenario: 'F1 opens the Help sheet on its Keys page — the tab strip "Keys   Commands", the Navigate section with Back in the history and Move the keys, the fold status line and Close in the footer; End lands on the last fold (the Session lines: the quit note "the exit guard asks first", Suspend the face), Home returns to the top; Ctrl+Right turns to the Commands page (":cd", ":mkdir", its "argument: NAME") whose own last fold carries :profile-close, :help and the Session heading, Ctrl+Right again wraps to Keys; Esc closes the sheet and the listing is back; :help opens the sheet on the Commands page directly and Ctrl+Left turns back to Keys. The sheet IS the key map (keymap_test.go pins the identity: every table line on the page under its section, the dispatch walking the same table, the fold and the page keys)', face: 'TUI' }, async () => {
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      send('\x1bOP'); // F1
+      const top = await waitNext((fr) => tuiHas(fr, 'Keys   Commands') && tuiHas(fr, 'Navigate') && tuiHas(fr, 'Back in the history') && tuiHas(fr, 'Move the keys'), 'the Keys page');
+      need(/fold .* of \d+/.test((top.lines || []).join('\n')) && tuiFooter(top, ['Close']), 'the sheet must carry its fold status and Close: ' + (top.lines || []).join(' / ').slice(0, 300));
+      send('\x1b[F'); // End -> the last fold
+      const last = await waitNext((fr) => tuiHas(fr, 'Suspend the face') && tuiHas(fr, 'exit guard asks first') && !tuiHas(fr, 'Back in the history'), 'the Keys page last fold');
+      need(/fold/.test((last.lines || []).join('\n')), 'the last fold keeps its status line');
+      send('\x1b[H'); // Home -> the top
+      await waitNext((fr) => tuiHas(fr, 'Back in the history') && !tuiHas(fr, 'Suspend the face'), 'the top again');
+      send('\x1b[1;5C'); // Ctrl+Right -> Commands
+      const cmds = await waitNext((fr) => tuiHas(fr, ':cd') && tuiHas(fr, ':mkdir') && tuiHas(fr, 'argument: NAME') && tuiHas(fr, 'Type : then the command'), 'the Commands page');
+      need(!tuiHas(cmds, 'Back in the history'), 'the Commands page must not carry the Keys page');
+      send('\x1b[F'); // End -> the Commands page last fold
+      await waitNext((fr) => tuiHas(fr, ':help') && tuiHas(fr, ':profile-close') && tuiHas(fr, 'Session'), 'the Commands page last fold');
+      send('\x1b[1;5C'); // Ctrl+Right wraps to Keys (the fold reset)
+      await waitNext((fr) => tuiHas(fr, 'Back in the history') && !tuiHas(fr, ':cd'), 'the wrap to the Keys page at its top');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Keys   Commands') && tuiHas(fr, 'beta.bin'), 'the sheet closed');
+      send(':help\r');
+      await waitNext((fr) => tuiHas(fr, 'Keys   Commands') && tuiHas(fr, ':cd') && !tuiHas(fr, 'Back in the history'), ':help opens the Commands page');
+      send('\x1b[1;5D'); // Ctrl+Left -> Keys
+      await waitNext((fr) => tuiHas(fr, 'Back in the history') && !tuiHas(fr, ':cd'), 'Ctrl+Left back to the Keys page');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Keys   Commands') && tuiHas(fr, 'beta.bin'), 'the sheet closed again');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'F1 lists the key map by section with the fold under End / Home, Ctrl+Right / Ctrl+Left turn the two pages with the wrap, Esc closes, :help opens the Commands page';
+    });
+  });
+
+  await verify({ id: 'TUI-26', area: 'tui', action: 'Keymap parity keys end to end: Ctrl+F the filter, Ctrl+A select all, i invert, Ctrl+U / Ctrl+D the prompts, Backspace and Alt+Up the parent, Alt+Left / Alt+Right the history, Ctrl+N nothing', ds: 'local FS', scenario: 'the desktop grammar in the terminal over the row\'s own seeds: Ctrl+F opens the filter bar (the typing narrows live, Enter applies and closes it, Esc clears the filter), Ctrl+A marks every row of the filtered view with the count ("marked 2 items"), i inverts them all off ("no marks"), Space marks the selected file and i flips the mark onto the other one ("marked 1 item"), Esc clears the filter with the marks kept by key and Esc again clears the marks; Ctrl+U opens the Upload prompt and Ctrl+D on the filtered file the Download prompt, each closed by Esc; Backspace and Alt+Up at the local root refuse by name ("at the source root"), Enter descends into the first folder, Backspace climbs back, Alt+Left goes back into the folder and again to the root, a third Alt+Left answers the first location ("already at the first location"), Alt+Right walks forward to the folder and the root and a third Alt+Right answers the latest one; Ctrl+N opens nothing (the desktop new-window key has no twin). The precedence (the rail and panel contexts), the dispatch source and the menus accelerators are pinned hermetically by TestKeymapPrecedence, TestHandleKeyIsKeyLiteralFree and TestMenuAcceleratorsReadTheKeyMap', face: 'TUI' }, async () => {
+    const FA = 'tui26-a.txt', FB = 'tui26-b.txt';
+    // own seeds: earlier TUI rows consume the shared lab files (a full
+    // battery ran this row with alpha.txt already gone)
+    fs.writeFileSync(path.join(world, FA), 'tui26 alpha\r\n');
+    fs.writeFileSync(path.join(world, FB), 'tui26 beta 0123456789ABCDEF');
+    try {
+      return await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+        await seatLegacy(send, waitNext); // the empty session seats on demand
+        await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, FA), 'the boot listing carrying the seed');
+        send('\x06'); // Ctrl+F opens the filter bar
+        send('tui26\r'); // Enter applies: the bar closes, the filter stays
+        const narrow = await waitNext((fr) => tuiHas(fr, FA) && tuiHas(fr, FB) && !tuiHas(fr, 'gamma.md'), 'Ctrl+F then the typing narrows live');
+        need(!tuiHas(narrow, 'beta.bin'), 'the filter must hide the other rows');
+        send('\x01'); // Ctrl+A marks every row of the view
+        await waitNext((fr) => tuiHas(fr, 'marked 2 items'), 'the select-all count');
+        send('i'); // invert: every mark off
+        await waitNext((fr) => tuiHas(fr, 'no marks'), 'the inversion off');
+        send('\x1b[H'); // Home -> tui26-a.txt
+        send(' '); // Space marks the selected file (and advances)
+        await sleep(60);
+        send('i'); // invert: the mark flips onto the other file
+        await waitNext((fr) => tuiHas(fr, 'marked 1 item'), 'the inversion onto the other file');
+        send('\x1b'); // the filter clears first (the marks stay by key)
+        await sleep(60);
+        await waitNext((fr) => tuiHas(fr, 'gamma.md') && tuiHas(fr, 'beta.bin'), 'the filter cleared');
+        send('\x1b'); // then the marks
+        await sleep(60);
+        send('\x15'); // Ctrl+U opens the upload prompt
+        await waitNext((fr) => tuiHas(fr, 'Upload'), 'the Ctrl+U upload prompt');
+        send('\x1b');
+        await sleep(60);
+        await waitNext((fr) => !tuiHas(fr, 'Upload') && tuiHas(fr, 'beta.bin'), 'the prompt closed');
+        send('\x06'); // Ctrl+F narrows to the one file
+        send(FB + '\r'); // Enter applies
+        await waitNext((fr) => tuiHas(fr, FB) && !tuiHas(fr, FA) && !tuiHas(fr, 'gamma.md'), 'the one-file view');
+        send('\x1b[H'); // Home -> the file
+        send('\x04'); // Ctrl+D opens the download prompt for it
+        await waitNext((fr) => tuiHas(fr, 'Download'), 'the Ctrl+D download prompt');
+        send('\x1b');
+        await sleep(60);
+        await waitNext((fr) => !tuiHas(fr, 'Download') && tuiHas(fr, FB), 'the prompt closed');
+        send('\x1b'); // the filter clears
+        await sleep(60);
+        await waitNext((fr) => tuiHas(fr, 'gamma.md') && tuiHas(fr, 'beta.bin'), 'the filter cleared again');
+        send('\x7f'); // Backspace at the local root: nothing above it
+        await waitNext((fr) => tuiHas(fr, 'at the source root'), 'Backspace at the source root');
+        send('\x1b[1;3A'); // Alt+Up: the same refusal
+        await waitNext((fr) => tuiHas(fr, 'at the source root') && tuiHas(fr, 'beta.bin'), 'Alt+Up at the source root');
+        send('\x1b[H'); // Home -> the first folder
+        send('\r'); // Enter descends
+        await waitNext((fr) => !tuiHas(fr, 'gamma.md') && !tuiHas(fr, 'beta.bin'), 'the descent into the first folder');
+        send('\x7f'); // Backspace climbs to the root
+        await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'gamma.md'), 'the climb to the root');
+        send('\x1b[1;3D'); // Alt+Left: back into the folder
+        await waitNext((fr) => !tuiHas(fr, 'beta.bin') && !tuiHas(fr, 'gamma.md'), 'Back into the folder');
+        send('\x1b[1;3D'); // Alt+Left: back to the root (the boot seat)
+        await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'gamma.md'), 'Back to the root');
+        send('\x1b[1;3D'); // Alt+Left: the first location
+        await waitNext((fr) => tuiHas(fr, 'already at the first location') && tuiHas(fr, 'beta.bin'), 'the first location said');
+        send('\x1b[1;3C'); // Alt+Right: forward to the folder
+        await waitNext((fr) => !tuiHas(fr, 'beta.bin') && !tuiHas(fr, 'gamma.md'), 'Forward into the folder');
+        send('\x1b[1;3C'); // Alt+Right: forward to the root (the climb's record)
+        await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'gamma.md'), 'Forward to the root');
+        send('\x1b[1;3C'); // Alt+Right at the latest location
+        await waitNext((fr) => tuiHas(fr, 'already at the latest location') && tuiHas(fr, 'beta.bin'), 'the latest location said');
+        send('\x0e'); // Ctrl+N: the desktop new-window key — nothing here
+        await sleep(120);
+        const still = await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the listing after Ctrl+N');
+        need(still.w === 100 && still.h === 24 && !tuiHas(still, 'Upload') && !tuiHas(still, 'Download') && !tuiHas(still, 'Keys   Commands'), 'Ctrl+N must open nothing: ' + (still.lines || []).join(' / ').slice(0, 200));
+        await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+        return 'Ctrl+F filters, Ctrl+A / i / Space mark, Ctrl+U / Ctrl+D prompt, Backspace / Alt+Up climb (the root refusing by name), Alt+Left / Alt+Right walk the history with the ends said, Ctrl+N opens nothing';
+      });
+    } finally {
+      await rm(path.join(world, FA), { force: true });
+      await rm(path.join(world, FB), { force: true });
+    }
+  });
+
 }
 
 // ============================================================

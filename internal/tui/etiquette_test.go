@@ -244,7 +244,12 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 				{Label: glUp + " fail.bin", Err: "boom"},
 			}
 		}, func() { b.xferOn = false; b.xfer = nil }, "Transfers"},
-		{"help", func() { app.handle(KeyEvent{Key: KeyF1}) }, func() { app.PopModal() }, "focus: listing"},
+		{"help", func() { app.handle(KeyEvent{Key: KeyF1}) }, func() { app.PopModal() }, "Move the keys"},
+		{"help, last fold", func() { app.handle(KeyEvent{Key: KeyF1}); app.handle(KeyEvent{Key: KeyEnd}) }, func() { app.PopModal() }, "Quit"},
+		{"help, commands page", func() {
+			app.handle(KeyEvent{Key: KeyF1})
+			app.handle(KeyEvent{Key: KeyRight, Mod: ModCtrl})
+		}, func() { app.PopModal() }, ":mkdir"},
 		{"tasks panel", func() {
 			b.taskOn = true
 			b.tasks = []api.TaskInfo{{ID: "j1", Kind: "upload", Label: glUp + " " + long, Status: api.JobRunning, DoneUnits: 3, TotalUnits: 9,

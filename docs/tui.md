@@ -32,7 +32,8 @@ operator needs to trust what the terminal shows.
 | keep the sources | `:profile-new` / `:profile-open` / `:profile-save-as` — an encrypted `.s3bprofile` container; `Ctrl+S` saves, the header shows the session marker (§3) |
 | settings | `F12` or `:settings` — glyphs, the conflict policy, the network timeouts, the transfer engine, the log file, secure storage (§3) |
 | about | `:about` (the product, the license, the third-party inventory) and `:license` (the license page with the recorded acceptance) |
-| learn the keys | `F1` — the key map dialog; `:help` opens the same |
+| learn the keys | `F1` — the Help sheet's *Keys* page (the key map, every key the face answers); `:help` opens its *Commands* page |
+| find your way back | `Alt+Left` / `Alt+Right` — Back and Forward over the places you landed; `Backspace` / `Alt+Up` — the parent folder (§3) |
 | leave | `q`, `Ctrl+Q` or `:q` — a session with work in flight asks first (*Cancel* is the default; §3) |
 | drive it from a script | `S3B_TUI_SIZE=WxH` fixes the geometry, `S3B_TUI_FRAMES=<path>` writes every frame as JSON lines |
 | force a look | `S3B_TUI_ASCII=1` / `S3B_TUI_UTF8=1` pick the glyph set, `S3B_TUI_MOUSE=0` keeps mouse tracking off |
@@ -201,40 +202,191 @@ name, so the keyring entry keeps serving it).
 
 ## 3. Keys and commands
 
-The key map is the dialog `F1` opens (and the table in the usage guide's
-§10). The command bar (`:`) speaks:
+<!-- keymap:start -->
+**The key map.** The `F1` sheet's *Keys* page is this table, and so is the
+dispatch: every key the face answers is one line of `internal/tui/keymap.go`,
+in the order the dispatcher walks it. `keymap_test.go` regenerates this
+block (`S3B_UPDATE_KEYMAP_DOCS=1 go test ./internal/tui -run TestKeymapDocsBlock`)
+and refuses a drift between the table and this page, so a key that works is
+a line here and a line here is a key that works. The *Desktop* column names
+the desktop face's key where the two faces answer different keys.
+
+### Navigate
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `Alt+Left` | Back in the history |  |
+| `Alt+Right` | Forward in the history |  |
+| `Backspace` / `Alt+Up` | Go to the parent folder — the desktop's climb keys, anywhere outside typing |  |
+| `/` / `Ctrl+F` | Filter the listing (Enter applies, Esc cancels) |  |
+| `:` | Open the command bar — :help lists the commands |  |
+| `Tab` / `Shift+Tab` | Move the keys: listing, sources, the open panels |  |
+| `Up` / `Down` | Move the selection |  |
+| `PgUp` / `PgDn` / `Home` / `End` | Jump a page, to the first or the last row |  |
+| `Enter` | Open the folder; a file shows its properties |  |
+
+### Select
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `Ctrl+A` | Mark every row in the listing |  |
+| `i` | Invert the marks — a terminal delivers Ctrl+I as Tab | Ctrl+I |
+| `Esc` | Cancel the listing in flight, close the log drawer or panel, clear the filter, unmark |  |
+| `Space` | Mark or unmark the selected row |  |
+
+### Edit & transfer
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `c` / `Ctrl+C` | Copy the marked S3 objects — Ctrl+C never quits |  |
+| `v` / `Ctrl+V` | Paste into the open S3 folder |  |
+| `u` / `Ctrl+U` | Upload files or a folder |  |
+| `d` / `Ctrl+D` | Download the marked rows (the selected one otherwise) |  |
+| `F7` | New folder — a terminal cannot tell Ctrl+Shift+N from Ctrl+N | Ctrl+Shift+N |
+| `Del` | Delete the marked rows (the Delete Window counts first) |  |
+| `F2` | Rename |  |
+
+### View
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `Ctrl+L` | Toggle the event log drawer — a full repaint is :repaint |  |
+| `F1` | This key map |  |
+| `F3` | Toggle the transfers panel |  |
+| `F5` / `r` | Refresh the listing |  |
+| `F6` | Toggle the tasks panel |  |
+| `F8` / `Alt+Enter` | Properties of the selected row — the desktop's F8 toggles its inspector panel instead |  |
+| `F12` | Settings |  |
+| `m` / `F10` | The context menu of the selected row | Menu / Shift+F10 |
+
+### Sources (rail focused)
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `m` / `F10` | The selected source's menu |  |
+| `Del` | Remove the selected source |  |
+| `a` | Add a data source |  |
+| `e` | Edit the selected source |  |
+| `t` | Test the selected source |  |
+| `n` | New bucket on the selected S3 connection |  |
+| `r` | Reconnect the selected source |  |
+
+### Panels (focused)
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `r` | Retry the failed items of the selected job |  |
+| `p` / `Enter` / `Space` | Pause or resume the selected job |  |
+| `x` | Cancel the selected job or task |  |
+| `C` / `Del` | Clear the finished rows |  |
+
+### Mouse
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `Click` / `Double-click` | Select a row / open it |  |
+| `Ctrl+Click` | Mark a row |  |
+| `Right click` | The context menu of the row |  |
+| `Wheel` | Scroll the fold |  |
+| `Header click` | Sort by the column — S3B_TUI_MOUSE=0 turns the mouse off at boot |  |
+
+### Session
+
+| Keys | Does | Desktop |
+| --- | --- | --- |
+| `Ctrl+S` | Save the profile file (Save As when never saved) |  |
+| `q` / `Ctrl+Q` | Quit — the exit guard asks first when work is in flight; :q is the same road |  |
+| `Ctrl+Z` | Suspend the face (unix; fg returns) |  |
+
+**Where the terminal answers a different key than the desktop** (the
+lines above whose *Desktop* column is filled — every other key is the same on
+both faces):
+
+- Invert the marks — the desktop's `Ctrl+I` (a terminal delivers Ctrl+I as Tab)
+- New folder — the desktop's `Ctrl+Shift+N` (a terminal cannot tell Ctrl+Shift+N from Ctrl+N)
+- The context menu of the selected row — the desktop's `Menu / Shift+F10`
+
+The text-entry modes (the filter bar, the command bar) and a modal sit
+before the table: a dialog's own keys are its fields' and buttons', and the
+bars take every key to their input. The toolkit's floor answers `Ctrl+Z`
+(suspend, unix) and routes `Ctrl+Q` through the exit guard; the focused
+widget's own keys (the arrows, the page keys, `Enter`, `Space`) are handed
+on by the dispatch.
+<!-- keymap:end -->
+
+<!-- commands:start -->
+**The command bar.** `:` opens it; the first word names the command, the rest
+of the line is its argument (joined with one space — a path with spaces in it
+is what you typed). The table is `internal/tui/commands.go` — the `F1` sheet's
+*Commands* page renders it and the same test regenerates this block:
 
 | Command | Does |
 | --- | --- |
-| `cd s3://bucket/prefix` · `cd NAME://dir` · `cd sub/dir` | navigate — an app path, a typed source address, or a relative path |
-| `mkdir NAME` | new folder in the seat |
-| `rm` | the delete confirmation for the selection |
-| `refresh` · `r` | re-list the seat |
-| `sources` · `sources NAME` | focus the source rail; with a name, seat that source (case-insensitive; an unknown name is said) |
-| `source-new` · `add-source` | the source editor on a new source (`a` on the rail) |
-| `source-edit` | the editor on the seated source (`e` on the rail) |
-| `source-remove` | the remove confirm for the seated source (`Del` on the rail) |
-| `source-test` · `source-reconnect` | the seated source's probe / reconnect (`t` / `r` on the rail) |
-| `bucket-new` | a new bucket on an S3 connection, seated as its own bucket source (`n` on the rail) |
-| `copy-url` | the desktop's Copy → URL on the selection — S3 objects presigned, remote rows `scheme://user@host/path`, local rows `file:///` — onto the clipboard seam |
-| `profile-new` · `profile-open` | a new encrypted profile file / open one by path and password |
-| `profile-save` · `save` (`Ctrl+S`) | save the open container — a never-saved one or a session with sources runs Save As |
-| `profile-save-as` · `save-as` | save to a path (an optional new password; `.s3bprofile` appended) |
-| `profile-close` | close the container — unsaved changes or session sources are discarded only through the confirm |
-| `settings` | the Settings sheet (`F12`) |
-| `about` · `license` | the About / License window on its first / second page |
-| `clear` · `clear-all` | the desktop's Clear All… — the workspace back to a fresh boot's state |
-| `xfers` | toggle the transfers panel (`F3`) |
-| `clear-xfers` | drop the finished transfer rows (and the service's finished jobs with them) |
-| `tasks` | toggle the tasks panel (`F6`) |
-| `clear-tasks` | drop the finished task and transfer rows (the service's finished jobs and tasks with them) |
-| `log` | toggle the event log drawer (`Ctrl+L`) |
-| `clear-log` | empty the log ring |
-| `repaint` | paint every cell again (a torn frame, a stray line from a background job) |
-| `mouse` | says that mouse tracking is a boot-time setting (`S3B_TUI_MOUSE=0`) |
-| `import-legacy` | seat the CLI-era `profiles.json` sources for this session |
-| `help` | the key map |
-| `q` · `quit` · `exit` | leave — through the exit guard |
+| **Navigate** | |
+| `:cd` | Go to a location: a URI, or a path under the current one — argument: `s3://bucket/prefix \| NAME://dir \| sub/dir` |
+| **Edit & transfer** | |
+| `:mkdir` | New folder under the current one — argument: `NAME` |
+| `:rm` | Delete the marked rows (the Delete Window counts first) |
+| **View** | |
+| `:xfers` | Toggle the transfers panel |
+| `:clear-xfers` | Drop the finished transfers |
+| `:tasks` | Toggle the tasks panel |
+| `:clear-tasks` | Drop the finished tasks |
+| `:log` | Toggle the event log drawer |
+| `:clear-log` | Empty the event log ring |
+| `:refresh` · `:r` | Re-list the seat (the fold and the selection stay) |
+| `:repaint` | Repaint the whole frame (a torn or stale screen) |
+| `:mouse` | How the mouse switch is set |
+| **Sources** | |
+| `:sources` | Focus the source rail; with a name, seat that source — argument: `[NAME]` |
+| `:source-new` · `:add-source` | Add a data source (the source editor) |
+| `:source-edit` | Edit the seated source |
+| `:source-remove` | Remove the highlighted or seated source |
+| `:source-test` | Test the seated source's connection |
+| `:source-reconnect` | Reconnect the seated source |
+| `:bucket-new` | New bucket on the seated S3 connection |
+| `:copy-url` | Copy the marked rows' addresses (the clipboard seam) |
+| `:import-legacy` | Seat the CLI-era profiles.json sources (session-only) |
+| **Profile file** | |
+| `:profile-new` | New profile file |
+| `:profile-open` | Open a profile file |
+| `:profile-save` · `:save` | Save the profile file (Save As when never saved) |
+| `:profile-save-as` · `:save-as` | Save the profile file under a new name and password |
+| `:profile-close` | Close the profile file |
+| **Session** | |
+| `:settings` | Settings |
+| `:about` | About s3b (the About / License window) |
+| `:license` | The license page |
+| `:clear` · `:clear-all` | Clear All: reset the workspace (asks first) |
+| `:help` | The help sheet (this page's sibling lists every key) |
+| `:q` · `:quit` · `:exit` | Quit (the exit guard asks first when work is in flight) |
+
+An unknown name is refused with the way out (`unknown command: … — try
+:help`). `:help` opens the sheet's *Commands* page; `F1` opens its *Keys* page.
+<!-- commands:end -->
+
+**The help sheet.** `F1` opens the Help sheet on its *Keys* page and
+`:help` on its *Commands* page — two tabs turned by `Alt+Left` /
+`Alt+Right` (or `Ctrl+Left` / `Ctrl+Right`, the turn wrapping at the
+ends, or a click on the tab), a page taller than the window folding
+under `↑`/`↓` (a line), `PgUp`/`PgDn` (five), `Home`/`End` (the page's
+ends) and the wheel, with the status line naming the fold (`↑/↓ fold ·
+14-26 of 70 · Alt/Ctrl+Left/Right: pages`); a page that fits whole never
+folds and the fold keys are left alone. The sheet takes the height the
+terminal has (up to 40 rows), so a tall terminal folds least — and it is
+laid out the moment it opens: the loop draws at the end of an event
+batch, and a fold key that lands in the same batch as the `F1` that
+opened the sheet (a pasted line, a slow link) must find the page's
+geometry. The fold is
+measured from the sheet's own layout, so a key that lands before the
+first frame folds by the same facts the frame will show
+(`TestHelpSheetFoldAndPages`). `Esc` or *Close* leaves. The sheet, the
+dispatch and this page are the one table — `keymap_test.go` regenerates
+the docs blocks above from it, refuses a drift, and walks the dispatch
+itself: `Browser.HandleKey` carries no key literal of its own (an AST
+pin — the table's `lookup` is the only road), the contexts are pinned
+one by one (the listing, the rail, the panels), and every menu's
+accelerator is read back from the same table.
 
 Every write verb asks first with the selection named and the object
 and folder counts the service counted — never a number the face
@@ -261,6 +413,33 @@ rows that already landed stay — a streamed page is truth — and a
 listing that had not landed leaves an honest empty grid under its
 crumb), then the log drawer closes, a focused panel releases its focus,
 the filter clears, and last the marks go.
+
+**The history.** `Alt+Left` and `Alt+Right` are the desktop's Back and
+Forward over the places you landed: every descent, climb, source dial
+and `:cd` records its location — the source's NAME, the bucket and the
+prefix — once it listed; a refresh, a re-seat of the same place and the
+history's own walks record nothing (a re-seat keeps the forward stack);
+a new place after going back cuts the forward stack (the Explorer law).
+Back and Forward re-seat the place through the same road a dial takes
+and list it from its first row; the ends answer aloud ("already at the
+first location", "already at the latest location" — a dead key is not
+this face's law); a source that left the workspace takes its seats out
+of the history at the sources refresh, and a source that no longer
+offers the recorded place (an account-wide source edited to a
+bucket-scoped one, an S3 source turned into another engine) drops that
+seat when the walk meets it — never a wrong view seated. The history
+holds 200 places, the oldest leaving first; Clear All starts it over.
+`TestNavigationHistory` pins the grammar and `TUI-26` walks it live.
+
+**Climbing.** `Backspace` and `Alt+Up` go to the parent folder, answered
+anywhere outside typing (a modal, the bars and the menus take their keys
+first). A bucket-scoped S3 source's home is its bucket's contents: at
+that root nothing sits above and the key answers "at the source root" —
+the climb never widens a single-bucket source into the account. An
+account-wide S3 source climbs from a bucket's root to the bucket list
+and answers "already at the account root" there; a local folder and the
+remote engines answer the root refusal at their own root. A refusal
+keeps the fold and records nothing (`TestBucketScopedSourceRootClimb`).
 
 **The bottom panels.** `F3` opens the transfers panel mirrored from the
 service's job registry — every job with its label, bytes, speed and a
@@ -310,7 +489,14 @@ on the selected row — what you see is what acts. A re-list keeps the
 marked batch by each entry's full path (a listing that lands while you
 mark the next batch must not drop it) and never turns the selection into
 a mark; a view change (descent, ascent, `:cd`, a source dial) drops the
-batch. `TestMarkSurvivalLaw` pins it.
+batch. `TestMarkSurvivalLaw` pins it. `Ctrl+A` is the desktop's select
+all over the listing as it stands — every row of the filtered, sorted
+view the grid shows, a 10k-row listing included — and names the count
+("marked 12 items"; an empty view answers "nothing to mark"); `i`
+inverts the marks (the desktop's `Ctrl+I` — a terminal delivers Ctrl+I
+as Tab), answering "no marks" when the flip leaves none. A filter
+narrowed or widened keeps the marks by key like a re-list does — only
+the view change drops them (`TestMarkAllAndInvert`, `TUI-26`).
 
 **Downloads land flat.** `d` asks for a destination folder that must
 already exist — the service refuses to invent one (the desktop picker
@@ -527,7 +713,11 @@ runs all three:
   recomposing pure ASCII with its marks intact —, the boot seating a
   stored glyph set, the stored values shown back, the security flip's
   round trip and its keyring-less rest, the log page's custom folder,
-  every hint wrapped whole on every page); `sources_test.go` pins the
+  every hint wrapped whole on every page — the nothing-cut law scoped to
+  the sheet's own words, since a value cell shows a window of a path the
+  environment made long (the macOS runner's temp folder found the wider
+  oracle wrong; `TestSettingsInfoValueWindow` pins the window beside
+  it)); `sources_test.go` pins the
   source editor (every type's page, Test and Pick over the typed
   connection, the folder pickers, the bucket-less refusal, Save seating
   by name, new bucket on a connection and its needs-an-S3-source
@@ -539,7 +729,24 @@ runs all three:
   projection into the panel, the clipboard seam with its OSC 52 bytes,
   the editor handoff end to end with this test binary standing in as
   `$EDITOR`, the log ring, the listing stream's page grammar, the
-  snapshot law); `looplaw_test.go` pins the loop law; `etiquette_test.go`
+  snapshot law); `keymap_test.go` pins the key map as one table (the
+  invariants — every ID unique, every alternative parseable, the
+  owner set exact, the sheet's sections in the dispatcher's order; the
+  divergences exactly the three the terminal imposes; `parseKey`'s
+  grammar with the wire forms proven through the key reader; the
+  precedence in every context — the listing, the rail, the transfers
+  and tasks panels — with the command bar swallowing every key; the AST
+  pin that `HandleKey` carries no key literal of its own; the chain
+  walked end to end — Ctrl+F, Ctrl+A, `i`, Tab / Backtab, Ctrl+U and
+  Ctrl+D, the climb, the history's ends, Ctrl+N opening nothing; the
+  help sheet's two pages matching the tables, its fold and page grammar
+  including the before-first-frame batch; the command table — `:cd`'s
+  relative and URI forms, the usages, the unknown name, the rail focus
+  and its release; the history's full grammar with its bound and its
+  dead seats; the bucket-scoped root rule; every menu's accelerator
+  read back from the table; the docs blocks above regenerated from the
+  same source and refused on drift); `looplaw_test.go` pins the loop
+  law; `etiquette_test.go`
   (including every chrome state — the panels, the conflict dialogs, the
   exit guard — pure ASCII under the ASCII glyph set) and
   `signals_unix_test.go` pin the terminal etiquette;
@@ -554,7 +761,7 @@ runs all three:
   (`tuiprefs_test.go`: defaults when missing, the round trip, a torn
   file falling back, every field vetted, the conflict policy answering
   only real presets).
-- **The black-box TUI battery** (`TUI-01…24`, `scripts/verify.mjs`)
+- **The black-box TUI battery** (`TUI-01…26`, `scripts/verify.mjs`)
   drives the real headless binary over pipes with `S3B_TUI_FRAMES` as
   the frame oracle, against live engines — recorded in
   [`VERIFICATION.md`](VERIFICATION.md). The face boots from an empty
@@ -579,7 +786,19 @@ runs all three:
   folder and against MinIO (the bucket picker listing the account, Test
   dialing the typed bucket, Save seating a bucket-scoped source,
   `:copy-url` presigning the selected row), the profile file over
-  session sources, and the About / License window with Clear All. A
+  session sources, and the About / License window with Clear All.
+  `TUI-25` walks the help sheet live (F1 on its *Keys* page — the
+  section heads and the fold status line —, `End` on the last fold,
+  `Home`, `Ctrl+Right` on the *Commands* page and its last fold, the
+  turn wrapping, `Esc`, `:help` landing on *Commands* and `Ctrl+Left`
+  back on *Keys*); `TUI-26` walks the key map's parity keys over its own
+  seeded files (a full battery leaves the shared lab files consumed, so
+  the row seeds its own and narrows by the filter with Enter applied —
+  an open bar swallows the next key): Ctrl+F, Ctrl+A's count, `i` both
+  ways, Space, the filter's Esc keeping the marks by key, Ctrl+U and
+  Ctrl+D on the filtered file, the root's two climb refusals, a
+  descent and a climb recorded, Back and Forward to both ends with the
+  ends said, and Ctrl+N opening nothing. A
   modal blanks the frame except its own box, so a row's oracle for a
   dialog is the dialog alone — never "the confirm over the sheet".
 - **The static build check** (`scripts/static-check.sh`, CI) proves the

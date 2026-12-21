@@ -162,8 +162,20 @@ type Browser struct {
 	clipMu   sync.Mutex
 	clipText string // the OS-clipboard road's in-process buffer (OSC 52's twin)
 
+	// The navigation history (Alt+Left back, Alt+Right forward): every seat
+	// the user left, by source NAME (indices shift when sources come and
+	// go), with its bucket and prefix; histAt is the current seat (-1
+	// before the first). Written on the loop goroutine only.
+	hist   []histEntry
+	histAt int
+
+	lastAction string // the key map line the dispatch last ran (keymap_test reads it)
+
 	version string
 }
+
+// histEntry is one seat in the navigation history.
+type histEntry struct{ src, bucket, prefix string }
 
 // clipEntry is one copied S3 object awaiting paste.
 type clipEntry struct{ bucket, key, name string }
@@ -230,6 +242,7 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 		legacyN: -1,
 		xferSel: -1,
 		taskSel: -1,
+		histAt:  -1,
 		version: version,
 	}
 
@@ -707,138 +720,25 @@ func (b *Browser) activeInput() *TextInput {
 
 // ── input routing ─────────────────────────────────────────────────────────
 
+// HandleKey is the key map's walk: a text-entry mode swallows every key
+// to its input first, then the table's lines answer in order (lookup —
+// first match wins: keymap.go's order IS the grammar's precedence, the
+// rail's own verbs before the face's, a panel's retry before the
+// listing's refresh), and a key no line claims falls to the focused
+// widget. No key is compared here: a key the face answers is a line in
+// keymap.go, and keymap_test.go pins this function key-literal-free.
 func (b *Browser) HandleKey(k KeyEvent) bool {
-	// Text-entry modes swallow typing (Tab stays inert inside a bar).
 	if b.filtering || b.cmdOpen {
-		if k.Key == KeyTab || k.Key == KeyBacktab {
-			return true
-		}
-		ti := b.cmdIn
-		if b.filtering {
-			ti = b.filterIn
-		}
-		ti.HandleKey(k)
-		if k.Key == KeyEnter {
-			b.filtering, b.cmdOpen = false, false
-		}
-		return true
+		return b.textEntryKey(k)
+	}
+	if bd := b.lookup(k); bd != nil {
+		b.lastAction = bd.ID
+		return bd.Run(b, k)
 	}
 
-	// The desktop's Ctrl grammar: Ctrl+C is Copy (never a quit key — a
-	// terminal habit of hammering Ctrl+C must not end a session with work
-	// in flight), Ctrl+L the event log, Ctrl+Q the quit road (claimed by
-	// the toolkit's appKey and routed through the exit guard).
-	if k.Key == KeyRune && k.Mod == ModCtrl {
-		switch k.Rune {
-		case 'c':
-			b.copyMarked()
-			return true
-		case 'l':
-			b.logOn = !b.logOn
-			return true
-		case 's':
-			b.saveProfile() // the desktop's File → Save (a never-saved container runs Save As)
-			return true
-		}
-		return false
-	}
-
-	// The source rail's own verbs come first when it holds the keys
-	// (a add, e edit, t test, n new bucket, r reconnect, Del remove,
-	// m/F10 its menu) — every other key stays the face's grammar.
-	if b.pane && b.panel == panelNone && b.railKeys(k) {
-		return true
-	}
-
-	switch k.Key {
-	case KeyTab, KeyBacktab:
-		b.cycleFocus(k.Key == KeyBacktab)
-		return true
-	case KeyEsc:
-		return b.escape()
-	case KeyF1:
-		b.showHelp()
-		return true
-	case KeyF3:
-		b.toggleXfers()
-		return true
-	case KeyF5:
-		b.reload()
-		return true
-	case KeyF6:
-		b.toggleTasks()
-		return true
-	case KeyF7:
-		b.promptMkdir()
-		return true
-	case KeyF8:
-		b.showProperties() // the desktop's inspector is the object's facts: here, the properties dialog
-		return true
-	case KeyF12:
-		b.promptSettings() // the desktop's Settings sheet (F12 is not a terminal key everywhere; :settings too)
-		return true
-	case KeyDelete:
-		if b.panel == panelNone {
-			b.confirmDelete()
-		} else {
-			b.panelClearFinished()
-		}
-		return true
-	case KeyF2:
-		b.promptRename()
-		return true
-	case KeyF10:
-		b.openContextMenu(-1, -1)
-		return true
-	case KeyEnter:
-		if k.Mod == ModAlt {
-			b.showProperties()
-			return true
-		}
-	}
-
-	if k.Key == KeyRune && k.Mod == 0 {
-		switch k.Rune {
-		case ':':
-			b.cmdOpen = true
-			b.cmdIn.SetValue("")
-			return true
-		case '/':
-			b.filterPrev = b.filter
-			b.filtering = true
-			b.filterIn.SetValue(b.filter)
-			return true
-		case 'q':
-			b.requestQuit()
-			return true
-		case 'm':
-			b.openContextMenu(-1, -1)
-			return true
-		case 'u':
-			b.promptUpload()
-			return true
-		case 'd':
-			b.promptDownload()
-			return true
-		case 'c':
-			b.copyMarked()
-			return true
-		case 'v':
-			b.pasteInto()
-			return true
-		case 'r':
-			if b.panel == panelXfer {
-				b.xferRetry()
-				return true
-			}
-			b.reload()
-			return true
-		}
-	}
-
-	// A focused panel owns the navigation keys and its own verbs — unless
-	// a resize squeezed it off the screen, in which case the keys fall
-	// back to the listing (an invisible panel must never swallow them).
+	// A focused panel owns the navigation keys — unless a resize squeezed
+	// it off the screen, in which case the keys fall back to the listing
+	// (an invisible panel must never swallow them).
 	if b.panel != panelNone {
 		if !b.panelVisible(b.panel) {
 			b.panel = panelNone
@@ -852,11 +752,39 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 	if b.pane {
 		return b.src.HandleKey(k)
 	}
-	if k.Key == KeyBackspace {
-		b.up()
+	return b.grid.HandleKey(k)
+}
+
+// textEntryKey is a text-entry mode's law: the bar's input takes every
+// key (Tab stays the bar's — the focus never cycles away under typing),
+// and Enter closes the bar once the input's submit ran.
+func (b *Browser) textEntryKey(k KeyEvent) bool {
+	if k.Key == KeyTab || k.Key == KeyBacktab {
 		return true
 	}
-	return b.grid.HandleKey(k)
+	ti := b.cmdIn
+	if b.filtering {
+		ti = b.filterIn
+	}
+	ti.HandleKey(k)
+	if k.Key == KeyEnter {
+		b.filtering, b.cmdOpen = false, false
+	}
+	return true
+}
+
+// openFilter seats the filter bar on the live filter (the desktop's Ctrl+F
+// lands on the filter input with its text selected).
+func (b *Browser) openFilter() {
+	b.filterPrev = b.filter
+	b.filtering = true
+	b.filterIn.SetValue(b.filter)
+}
+
+// openCommandBar opens the command bar empty.
+func (b *Browser) openCommandBar() {
+	b.cmdOpen = true
+	b.cmdIn.SetValue("")
 }
 
 // escape is the Esc ladder: each press dismisses the one thing that is
@@ -1110,11 +1038,11 @@ func (b *Browser) xferSelRow() *xferRow {
 	return b.xfer[b.xferSel]
 }
 
-// panelKeys is a focused panel's own grammar: the navigation keys move
-// its selection, and its verbs act on the selected row — the transfers
-// panel answers Enter/Space/p (pause/resume), x (cancel), r (retry) and
-// C/Del (clear finished); the tasks panel x (cancel) and C/Del. Anything
-// else falls through to the face's grammar (the quit keys included).
+// panelKeys is a focused panel's navigation: the arrows, the page keys,
+// Home and End move its selection. The panel's verbs (pause, retry,
+// cancel, clear finished) are key map lines in keymap.go, answered before
+// this walk; anything else falls through to the face's grammar (the quit
+// keys included).
 func (b *Browser) panelKeys(k KeyEvent) bool {
 	n, sel := len(b.xfer), &b.xferSel
 	if b.panel == panelTasks {
@@ -1156,33 +1084,6 @@ func (b *Browser) panelKeys(k KeyEvent) bool {
 			*sel = n - 1
 		}
 		return true
-	case KeyEnter:
-		if b.panel == panelXfer {
-			b.xferPauseResume()
-		}
-		return true
-	case KeyRune:
-		if k.Mod != 0 {
-			return false
-		}
-		switch k.Rune {
-		case ' ':
-			if b.panel == panelXfer {
-				b.xferPauseResume()
-			}
-			return true
-		case 'p':
-			if b.panel == panelXfer {
-				b.xferPauseResume()
-				return true
-			}
-		case 'x':
-			b.panelCancel()
-			return true
-		case 'C':
-			b.panelClearFinished()
-			return true
-		}
 	}
 	return false
 }
@@ -1343,20 +1244,22 @@ func (b *Browser) openContextMenu(mx, my int) {
 	has := e != nil
 	ro := b.readOnly()
 	s3 := b.s3 && b.bucket != ""
+	// Every accelerator reads off the key map (accelerator): the menu
+	// names the key the face answers, or the sheet and the menu drift.
 	items := []menuAction{
-		{MenuItem{Label: "Open", Accelerator: "Enter", Disabled: !has || !e.IsDir}, b.openEntry},
-		{MenuItem{Label: "Properties", Accelerator: "Alt+Enter", Disabled: !has}, b.showProperties},
-		{MenuItem{Label: "Rename" + glyphEllipsis, Accelerator: "F2", Disabled: !has || ro}, b.promptRename},
-		{MenuItem{Label: "Delete" + glyphEllipsis, Accelerator: "Del", Danger: true, Disabled: !has || ro}, b.confirmDelete},
+		{MenuItem{Label: "Open", Accelerator: accelerator("open"), Disabled: !has || !e.IsDir}, b.openEntry},
+		{MenuItem{Label: "Properties", Accelerator: accelerator("properties"), Disabled: !has}, b.showProperties},
+		{MenuItem{Label: "Rename" + glyphEllipsis, Accelerator: accelerator("rename"), Disabled: !has || ro}, b.promptRename},
+		{MenuItem{Label: "Delete" + glyphEllipsis, Accelerator: accelerator("delete"), Danger: true, Disabled: !has || ro}, b.confirmDelete},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Download" + glyphEllipsis, Accelerator: "d", Disabled: !has || e.IsDir}, b.promptDownload},
-		{MenuItem{Label: "Copy", Accelerator: "c", Disabled: !has || !s3}, b.copyMarked},
+		{MenuItem{Label: "Download" + glyphEllipsis, Accelerator: accelerator("download"), Disabled: !has || e.IsDir}, b.promptDownload},
+		{MenuItem{Label: "Copy", Accelerator: accelerator("copy"), Disabled: !has || !s3}, b.copyMarked},
 		{MenuItem{Label: "Copy URL", Disabled: !has}, b.copyUrls},
-		{MenuItem{Label: "Paste here", Accelerator: "v", Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
+		{MenuItem{Label: "Paste here", Accelerator: accelerator("paste"), Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Upload" + glyphEllipsis, Accelerator: "u", Disabled: ro}, b.promptUpload},
-		{MenuItem{Label: "New folder" + glyphEllipsis, Accelerator: "F7", Disabled: ro}, b.promptMkdir},
-		{MenuItem{Label: "Refresh", Accelerator: "F5"}, b.reload},
+		{MenuItem{Label: "Upload" + glyphEllipsis, Accelerator: accelerator("upload"), Disabled: ro}, b.promptUpload},
+		{MenuItem{Label: "New folder" + glyphEllipsis, Accelerator: accelerator("new-folder"), Disabled: ro}, b.promptMkdir},
+		{MenuItem{Label: "Refresh", Accelerator: accelerator("refresh")}, b.reload},
 	}
 	if mx < 0 || my < 0 {
 		// The keyboard road: the menu opens on the selected row when it
@@ -1380,9 +1283,9 @@ func (b *Browser) openPanelMenu(panel int, mx, my int) {
 		t := b.tasks[b.taskSel]
 		live := t.Status == api.TaskRunning || t.Status == api.TaskQueued
 		b.openMenu([]menuAction{
-			{MenuItem{Label: "Cancel", Accelerator: "x", Danger: true, Disabled: !live}, b.panelCancel},
+			{MenuItem{Label: "Cancel", Accelerator: accelerator("cancel-job"), Danger: true, Disabled: !live}, b.panelCancel},
 			{MenuItem{Separator: true}, nil},
-			{MenuItem{Label: "Clear finished", Accelerator: "C"}, b.panelClearFinished},
+			{MenuItem{Label: "Clear finished", Accelerator: accelerator("clear-finished")}, b.panelClearFinished},
 		}, mx, my)
 		return
 	}
@@ -1395,11 +1298,11 @@ func (b *Browser) openPanelMenu(panel int, mx, my int) {
 		label = "Resume"
 	}
 	b.openMenu([]menuAction{
-		{MenuItem{Label: label, Accelerator: "p", Disabled: !x.live()}, b.xferPauseResume},
-		{MenuItem{Label: "Cancel", Accelerator: "x", Danger: true, Disabled: !x.live()}, b.panelCancel},
-		{MenuItem{Label: "Retry failed items", Accelerator: "r", Disabled: !x.settledFailed()}, b.xferRetry},
+		{MenuItem{Label: label, Accelerator: accelerator("pause-resume"), Disabled: !x.live()}, b.xferPauseResume},
+		{MenuItem{Label: "Cancel", Accelerator: accelerator("cancel-job"), Danger: true, Disabled: !x.live()}, b.panelCancel},
+		{MenuItem{Label: "Retry failed items", Accelerator: accelerator("retry"), Disabled: !x.settledFailed()}, b.xferRetry},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Clear finished", Accelerator: "C"}, b.panelClearFinished},
+		{MenuItem{Label: "Clear finished", Accelerator: accelerator("clear-finished")}, b.panelClearFinished},
 	}, mx, my)
 }
 
@@ -1429,6 +1332,7 @@ func (b *Browser) refreshSources() {
 	b.sources = srcs
 	b.refreshPf() // the header's session marker rides the same refresh
 	b.rebuildRail()
+	b.pruneHist() // a source that left takes its seats out of the history
 }
 
 // rebuildRail composes the rail rows over the seated source list — on
@@ -1481,13 +1385,23 @@ func (b *Browser) pickSourceByRow(r *Row) {
 	}
 }
 
-// dial seats a source: the view source for S3 (instant — the service
-// remembers the name; every pinned verb dials its own client), the
-// root for remote engines, then the first listing. Failures surface as
-// listing errors: a dead endpoint is honest about the seat it names.
+// dial seats a source and lists it: the view source for S3 (instant —
+// the service remembers the name; every pinned verb dials its own
+// client), the root for remote engines, then the first listing. Failures
+// surface as listing errors: a dead endpoint is honest about the seat it
+// names.
 func (b *Browser) dial(i int) {
+	if b.seatSource(i) {
+		b.navReload()
+	}
+}
+
+// seatSource is dial without the listing and without the history push —
+// the seat itself (what a dial and a history walk share). False when the
+// service refuses the view source (the failure is on the frame).
+func (b *Browser) seatSource(i int) bool {
 	if i < 0 || i >= len(b.sources) {
-		return
+		return false
 	}
 	src := b.sources[i]
 	b.cancelList()
@@ -1499,7 +1413,7 @@ func (b *Browser) dial(i int) {
 		if err := b.svc.SetViewSource(src.Name); err != nil {
 			b.dialed = false
 			b.fail(fmt.Errorf("source %s: %w", src.Name, err))
-			return
+			return false
 		}
 		b.s3 = true
 		b.bucket = src.Bucket
@@ -1513,7 +1427,7 @@ func (b *Browser) dial(i int) {
 	b.dialed = true
 	b.src.Sel = i
 	b.src.MoveSel(0)
-	b.navReload()
+	return true
 }
 
 // crumb answers where we are: source › bucket › path.
@@ -1614,14 +1528,22 @@ func (b *Browser) goList(seq int, work func() ([]listing.Entry, error)) {
 	})
 }
 
-// navReload re-lists a CHANGED view from its top: dial, descent,
-// ascent, :cd. The fold never survives a view change — an Off carried
-// from the previous listing (bounds-clamped into a shorter universe)
-// hides the new view's early rows — and neither does the selection: the
-// new view seats its first row (applyView), never whatever row happens
-// to carry the old index. reload() keeps both for same-view refreshes
-// (F5, r, post-verb re-lists, the root refusal).
+// navReload re-lists a CHANGED view from its top and records the seat in
+// the history: dial, descent, ascent, :cd — every road a user takes into
+// a view. The fold never survives a view change — an Off carried from the
+// previous listing (bounds-clamped into a shorter universe) hides the new
+// view's early rows — and neither does the selection: the new view seats
+// its first row (applyView), never whatever row happens to carry the old
+// index. reload() keeps both for same-view refreshes (F5, r, post-verb
+// re-lists, the root refusal) and records nothing.
 func (b *Browser) navReload() {
+	b.pushHist()
+	b.viewReload()
+}
+
+// viewReload is navReload's listing half without the history record: the
+// history walk itself re-seats a location that is already in it.
+func (b *Browser) viewReload() {
 	b.grid.Off = 0
 	b.grid.Sel = -1
 	b.reload()
@@ -2015,6 +1937,46 @@ func (b *Browser) setFilter(v string) {
 	b.applyView()
 }
 
+// markAll is the desktop's Ctrl+A over the listing as it stands: every
+// row of the view (the filtered, sorted projection the grid shows) is
+// marked, and the count is said aloud — a 10k-row listing marks rows no
+// fold will ever show. An empty view has nothing to mark and says so.
+func (b *Browser) markAll() {
+	if len(b.grid.Rows) == 0 {
+		b.flash("nothing to mark", false)
+		return
+	}
+	for i := range b.grid.Rows {
+		b.grid.Marks[i] = true
+	}
+	b.flash(fmt.Sprintf("marked %d item%s", len(b.grid.Rows), plural(len(b.grid.Rows))), true)
+	b.app.MarkDirty()
+}
+
+// invertMarks is the desktop's Ctrl+I: every row's mark flips — the
+// marked go, the unmarked come — and the count after the flip is said.
+func (b *Browser) invertMarks() {
+	if len(b.grid.Rows) == 0 {
+		b.flash("nothing to mark", false)
+		return
+	}
+	n := 0
+	for i := range b.grid.Rows {
+		if b.grid.Marks[i] {
+			delete(b.grid.Marks, i)
+			continue
+		}
+		b.grid.Marks[i] = true
+		n++
+	}
+	if n == 0 {
+		b.flash("no marks", true)
+		return
+	}
+	b.flash(fmt.Sprintf("marked %d item%s", n, plural(n)), true)
+	b.app.MarkDirty()
+}
+
 // selectedEntries answers the marked rows (or the selected one).
 func (b *Browser) selectedEntries() []listing.Entry {
 	idx := b.grid.MarkedRows()
@@ -2062,6 +2024,11 @@ func (b *Browser) openEntry() {
 	b.navReload()
 }
 
+// up climbs to the parent folder (Backspace, Alt+Up) under the desktop's
+// parentUp rule: a bucket-scoped S3 source's home IS the bucket's
+// contents — the account's bucket list is not a view a single-bucket
+// source offers, so its root has nothing above it; an account-wide
+// source climbs from a bucket's root to the bucket list and stops there.
 func (b *Browser) up() {
 	if b.s3 {
 		switch {
@@ -2070,6 +2037,11 @@ func (b *Browser) up() {
 			b.reload() // same view — the refusal keeps the fold
 			return
 		case b.prefix == "":
+			if b.seated() && b.sources[b.sel].Bucket != "" {
+				b.flash("at the source root", false)
+				b.reload()
+				return
+			}
 			b.bucket = ""
 		default:
 			p := strings.TrimSuffix(b.prefix, "/")
@@ -2987,40 +2959,6 @@ func (b *Browser) showProperties() {
 	})
 }
 
-func (b *Browser) showHelp() {
-	keys := [][2]string{
-		{"Tab", "focus: listing " + glSwap + " sources " + glSwap + " panels"},
-		{"Enter / Backspace", "open folder, file properties / parent folder"},
-		{"F1 " + glSep + " / " + glSep + " :", "this key map " + glSep + " filter " + glSep + " command bar"},
-		{"F2 / F7 / Del", "rename / new folder / delete"},
-		{"Space / Ctrl+Click", "mark items"},
-		{"c / v / Ctrl+C", "copy / paste (S3) / copy " + glDash + " Ctrl+C never quits"},
-		{"u / d", "upload / download"},
-		{"m / F10 / right click", "context menu"},
-		{"F3", "transfers: p pause " + glSep + " x cancel " + glSep + " r retry " + glSep + " C clear"},
-		{"F6", "tasks: x cancel " + glSep + " C clear"},
-		{"F8 / Alt+Enter", "properties " + glDash + " the desktop face's inspector"},
-		{"Ctrl+L / :repaint", "event log drawer / full repaint"},
-		{"Esc", "cancel listing " + glSep + " close " + glSep + " clear filter " + glSep + " unmark"},
-		{"F5 / r", "refresh"},
-		{"q / Ctrl+Q / :q", "quit " + glDash + " the exit guard asks first"},
-	}
-	d := &Dialog{
-		Title:  "Keys",
-		Width:  78,
-		Height: len(keys) + 6,
-		Content: func(s *Screen, x, y, w, _ int) {
-			for i, r := range keys {
-				s.Text(x, y+1+i, truncateFits(r[0], 26), stAccent())
-				s.Text(x+28, y+1+i, truncateFits(r[1], w-28), stPlain())
-			}
-		},
-		Buttons:  []DialogButton{{Label: "Close", Action: func() { b.app.PopModal() }}},
-		OnCancel: func() { b.app.PopModal() },
-	}
-	b.app.PushModal(d)
-}
-
 // ── shared input dialog ───────────────────────────────────────────────────
 
 func (b *Browser) promptInput(title, label, initial string, apply func(string)) {
@@ -3065,107 +3003,7 @@ func (b *Browser) promptInput(title, label, initial string, apply func(string)) 
 	b.app.PushModal(d)
 }
 
-// ── command bar ───────────────────────────────────────────────────────────
-
-func (b *Browser) runCommand(line string) {
-	fields := strings.Fields(line)
-	if len(fields) == 0 {
-		return
-	}
-	switch fields[0] {
-	case "q", "quit", "exit":
-		b.requestQuit() // the exit guard answers first
-	case "cd":
-		if len(fields) < 2 {
-			b.flash("usage: cd s3://bucket/prefix | NAME://dir | sub/dir", false)
-			return
-		}
-		b.navigate(fields[1])
-	case "mkdir":
-		if len(fields) < 2 {
-			b.flash("usage: mkdir NAME", false)
-			return
-		}
-		b.mkdirAt(strings.Join(fields[1:], " "))
-	case "rm":
-		b.confirmDelete()
-	case "refresh", "r":
-		b.reload()
-	case "sources":
-		b.pane, b.panel = true, panelNone
-		if len(fields) > 1 { // :sources NAME seats it
-			name := strings.Join(fields[1:], " ")
-			for i, src := range b.sources {
-				if strings.EqualFold(src.Name, name) {
-					b.dial(i)
-					return
-				}
-			}
-			b.flash("unknown source: "+name, false)
-		}
-	case "source-new", "add-source":
-		b.addSource()
-	case "source-edit":
-		b.editSeated()
-	case "source-remove":
-		b.promptRemoveSource()
-	case "source-test":
-		if b.seated() {
-			b.testSource(b.sel)
-		}
-	case "source-reconnect":
-		if b.seated() {
-			b.reconnect(b.sel)
-		}
-	case "bucket-new":
-		b.promptNewBucket(b.sourceName())
-	case "copy-url":
-		b.copyUrls()
-	case "profile-new":
-		b.promptProfileNew()
-	case "profile-open":
-		b.promptProfileOpen()
-	case "profile-save", "save":
-		b.saveProfile()
-	case "profile-save-as", "save-as":
-		b.promptProfileSaveAs()
-	case "profile-close":
-		b.closeProfile()
-	case "settings":
-		b.promptSettings()
-	case "about":
-		b.promptAbout(0)
-	case "license":
-		b.promptAbout(1)
-	case "clear", "clear-all":
-		b.promptClearAll()
-	case "xfers":
-		b.toggleXfers()
-	case "clear-xfers":
-		b.clearXfers()
-	case "tasks":
-		b.toggleTasks()
-	case "clear-tasks":
-		b.clearTasks()
-	case "log":
-		b.logOn = !b.logOn
-	case "clear-log":
-		b.logs = nil
-		b.flash("event log cleared", true)
-	case "repaint":
-		b.app.Repaint()
-	case "mouse":
-		// S3B_TUI_MOUSE=0 is the boot-time switch; the runtime toggle is
-		// the honest report until it lands.
-		b.flash("mouse tracking is a boot-time setting (S3B_TUI_MOUSE=0)", false)
-	case "import-legacy":
-		b.importLegacy()
-	case "help":
-		b.showHelp()
-	default:
-		b.flash("unknown command: "+fields[0]+" "+glDash+" try :help", false)
-	}
-}
+// ── the bottom panels' verbs (the command bar's and the panels' own) ───────
 
 // clearXfers drops the finished rows from the panel and the service's
 // finished jobs with them (both instant registry operations).
@@ -3228,7 +3066,12 @@ func (b *Browser) navigate(target string) {
 		}
 		for si, src := range b.sources {
 			if strings.EqualFold(src.Name, scheme) {
-				b.dial(si) // dial seats the source itself
+				// The seat without dial's own listing: the source's root
+				// is never listed on the way to the directory, so the
+				// history records the one location the command named.
+				if !b.seatSource(si) {
+					return
+				}
 				b.prefix = cleanRemote(rest)
 				b.navReload()
 				return

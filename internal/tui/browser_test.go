@@ -627,15 +627,33 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	}
 
 	// ── F1 help ───────────────────────────────────────────────────────
+	// The sheet is the key map itself (keymap_test.go pins the identity
+	// from both ends); here: the first fold, the last fold and the
+	// Commands page each carry their own text, and Esc closes.
 	app.handle(KeyEvent{Key: KeyF1})
-	if m := app.TopModal(); m == nil || m.Title != "Keys" {
-		t.Fatalf("F1 must open Keys, got %+v", app.TopModal())
+	if m := app.TopModal(); m == nil || m.Title != "Help" {
+		t.Fatalf("F1 must open Help, got %+v", app.TopModal())
 	}
 	lines = draw(t, app, b)
-	for _, want := range []string{"focus: listing", "Ctrl+C never quits", "exit guard asks first", "event log drawer"} {
+	for _, want := range []string{"Navigate", "Back in the history", "Move the keys"} {
 		if FindText(lines, want) < 0 {
-			t.Fatalf("help modal missing %q: %v", want, lines)
+			t.Fatalf("help sheet's first fold missing %q: %v", want, lines)
 		}
+	}
+	app.handle(KeyEvent{Key: KeyEnd})
+	lines = draw(t, app, b)
+	if FindText(lines, "exit guard asks first") < 0 || FindText(lines, "Suspend the face") < 0 {
+		t.Fatalf("help sheet's last fold missing the session's lines: %v", lines)
+	}
+	app.handle(KeyEvent{Key: KeyRight, Mod: ModCtrl})
+	lines = draw(t, app, b)
+	if FindText(lines, ":cd") < 0 || FindText(lines, "Edit & transfer") < 0 || FindText(lines, ":mkdir") < 0 {
+		t.Fatalf("help sheet's Commands page missing its first fold: %v", lines)
+	}
+	app.handle(KeyEvent{Key: KeyEnd})
+	lines = draw(t, app, b)
+	if FindText(lines, ":help") < 0 || FindText(lines, "Session") < 0 || FindText(lines, ":profile-close") < 0 {
+		t.Fatalf("help sheet's Commands page missing its last fold: %v", lines)
 	}
 	app.handle(KeyEvent{Key: KeyEsc})
 	if app.TopModal() != nil {

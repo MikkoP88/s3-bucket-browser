@@ -42,6 +42,7 @@ func (b *Browser) clearWorkspace() {
 	b.clipMu.Unlock()
 	b.toast, b.toastRaw = "", ""
 	b.reloadWanted = false
+	b.resetHist() // a freshly opened face has no places it came from
 	b.refreshSources()
 	if len(b.sources) > 0 {
 		b.dial(0)

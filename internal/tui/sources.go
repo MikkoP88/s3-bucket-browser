@@ -853,23 +853,23 @@ func (b *Browser) openSourceMenu(mx, my int) {
 	}
 	seated := b.seated() && b.sel == i
 	items := []menuAction{
-		{MenuItem{Label: open, Accelerator: "Enter"}, func() { b.dial(i) }},
+		{MenuItem{Label: open, Accelerator: accelerator("open")}, func() { b.dial(i) }},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Refresh", Accelerator: "F5"}, func() { b.dialIfSeated(i, b.reload) }},
-		{MenuItem{Label: "Reconnect", Accelerator: "r"}, func() { b.reconnect(i) }},
-		{MenuItem{Label: "Test connection" + glyphEllipsis, Accelerator: "t"}, func() { b.testSource(i) }},
+		{MenuItem{Label: "Refresh", Accelerator: accelerator("refresh")}, func() { b.dialIfSeated(i, b.reload) }},
+		{MenuItem{Label: "Reconnect", Accelerator: accelerator("source-reconnect")}, func() { b.reconnect(i) }},
+		{MenuItem{Label: "Test connection" + glyphEllipsis, Accelerator: accelerator("source-test")}, func() { b.testSource(i) }},
 		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: "Edit source" + glyphEllipsis, Accelerator: "e"}, func() { b.editSource(src, true) }},
-		{MenuItem{Label: "Remove source" + glyphEllipsis, Accelerator: "Del", Danger: true}, func() {
+		{MenuItem{Label: "Edit source" + glyphEllipsis, Accelerator: accelerator("source-edit")}, func() { b.editSource(src, true) }},
+		{MenuItem{Label: "Remove source" + glyphEllipsis, Accelerator: accelerator("source-remove"), Danger: true}, func() {
 			b.sel, b.src.Sel = i, i // the verb acts on the menu's row
 			b.promptRemoveSource()
 		}},
 	}
 	if src.Type == profile.TypeS3 && src.Bucket == "" && !src.ReadOnly {
-		items = append(items, menuAction{MenuItem{Label: "New bucket on this connection" + glyphEllipsis, Accelerator: "n"}, func() { b.promptNewBucket(src.Name) }})
+		items = append(items, menuAction{MenuItem{Label: "New bucket on this connection" + glyphEllipsis, Accelerator: accelerator("source-new-bucket")}, func() { b.promptNewBucket(src.Name) }})
 	}
 	items = append(items, menuAction{MenuItem{Separator: true}, nil},
-		menuAction{MenuItem{Label: "Add data source" + glyphEllipsis, Accelerator: "a"}, b.addSource})
+		menuAction{MenuItem{Label: "Add data source" + glyphEllipsis, Accelerator: accelerator("source-add")}, b.addSource})
 	_ = seated
 	b.openMenu(items, mx, my)
 }
@@ -882,51 +882,6 @@ func (b *Browser) dialIfSeated(i int, fn func()) {
 		return
 	}
 	b.dial(i)
-}
-
-// railKeys is the source rail's own grammar (the rail holds the keys):
-// a add, e edit, t test, n new bucket, r reconnect, Del remove, m/F10 the
-// menu — the desktop's tree menu verbs as single keys on the selected
-// source. Everything else stays the table's.
-func (b *Browser) railKeys(k KeyEvent) bool {
-	if k.Key == KeyF10 {
-		b.openSourceMenu(-1, -1)
-		return true
-	}
-	if k.Key == KeyDelete {
-		b.promptRemoveSource()
-		return true
-	}
-	if k.Key != KeyRune || k.Mod != 0 || len(b.sources) == 0 || b.src.Sel < 0 || b.src.Sel >= len(b.sources) {
-		return false
-	}
-	i := b.src.Sel
-	src := b.sources[i]
-	switch k.Rune {
-	case 'a':
-		b.addSource()
-	case 'e':
-		b.editSource(src, true)
-	case 't':
-		b.testSource(i)
-	case 'n':
-		if src.Type != profile.TypeS3 {
-			b.flash("new bucket needs an S3 source", false)
-			return true
-		}
-		if src.Bucket != "" {
-			b.promptNewBucket(src.Name) // a bucket-scoped source: its connection gets the bucket
-			return true
-		}
-		b.promptNewBucket(src.Name)
-	case 'r':
-		b.reconnect(i)
-	case 'm':
-		b.openSourceMenu(-1, -1)
-	default:
-		return false
-	}
-	return true
 }
 
 // testSource probes a source with the desktop's grammar: S3 through the
