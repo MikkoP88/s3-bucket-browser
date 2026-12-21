@@ -426,11 +426,22 @@ type TextInput struct {
 	BaseWidget
 	Prompt      string
 	Placeholder string
-	value       []rune
-	cur         int
-	left        int // window offset when the value overflows
-	History     []string
-	histIdx     int
+	// Focused paints the caret: the one input that holds the keys (a form
+	// seats it on its focused field; a bar's input is focused by
+	// construction). An unfocused input paints its value alone.
+	Focused bool
+	// Style paints the value's runes (the caret adds reverse on top);
+	// the zero value is plain text.
+	Style Style
+	// Mask, when set, paints every value rune with it (secrets) — the
+	// value itself is untouched, and an empty field shows the
+	// Placeholder (the stored mask) as usual.
+	Mask    rune
+	value   []rune
+	cur     int
+	left    int // window offset when the value overflows
+	History []string
+	histIdx int
 
 	OnSubmit func(string)
 	OnChange func(string)
@@ -469,46 +480,69 @@ func (ti *TextInput) Draw(s *Screen) {
 	ti.scrollWindow(inner)
 	if len(ti.value) == 0 && ti.Placeholder != "" {
 		s.Text(cx, y, truncateFits(ti.Placeholder, inner), stDim())
-		s.SetCell(cx, y, ' ', Style{Attrs: AttrReverse})
+		if ti.Focused {
+			// The caret sits on the placeholder's first cell — reverse
+			// keeps the rune (a blank caret would eat the first letter).
+			if c := s.Cell(cx, y); c.R != 0 {
+				s.SetCell(cx, y, c.R, Style{Fg: theme.Dim, Attrs: AttrReverse})
+			}
+		}
 		return
 	}
-	// Value with the block caret.
+	// Value with the block caret (the focused input's), painted from the
+	// window's left edge — an overflowing value follows the caret.
 	vx := cx
-	for i, r := range ti.value {
+	for i := ti.left; i < len(ti.value); i++ {
+		r := ti.value[i]
 		if vx >= x+w {
 			break
 		}
-		if i == ti.cur {
-			s.SetCell(vx, y, r, Style{Attrs: AttrReverse})
+		if ti.Mask != 0 {
+			r = ti.Mask
+		}
+		if ti.Focused && i == ti.cur {
+			s.SetCell(vx, y, r, Style{Fg: ti.Style.Fg, Bg: ti.Style.Bg, Attrs: AttrReverse})
 		} else {
-			s.SetCell(vx, y, r, stPlain())
+			s.SetCell(vx, y, r, ti.Style)
 		}
 		vx += int(runeWidth(r))
 	}
-	if ti.cur >= len(ti.value) && vx < x+w {
+	if ti.Focused && ti.cur >= len(ti.value) && vx < x+w {
 		s.SetCell(vx, y, ' ', Style{Attrs: AttrReverse})
 	}
 }
 
-// scrollWindow adjusts the left offset so the cursor stays visible.
+// scrollWindow seats the painted window so the caret stays visible: a
+// value that fits (the caret past the end included) shows from its head;
+// an overflow keeps the window where it was, pulled only as far as the
+// caret demands — the caret never leaves the window at either edge.
 func (ti *TextInput) scrollWindow(width int) {
-	if ti.cur < ti.left {
-		ti.left = ti.cur
+	if width < 1 {
+		return
 	}
-	for ti.cur-ti.left >= width {
-		ti.left++
+	need := len(ti.value)
+	if ti.cur >= need {
+		need++ // the caret past the end takes a cell of its own
 	}
+	if need <= width {
+		ti.left = 0
+		return
+	}
+	lo := max(0, ti.cur-width+1)
+	hi := min(ti.cur, need-width)
+	ti.left = min(max(ti.left, lo), hi)
 }
 
-// runeAtX maps a click x to the nearest rune index.
+// runeAtX maps a click x to the nearest rune index inside the painted
+// window.
 func (ti *TextInput) runeAtX(px, x0 int) int {
 	w := px - x0
 	if w <= 0 {
-		return 0
+		return ti.left
 	}
 	acc := 0
-	for i, r := range ti.value {
-		acc += int(runeWidth(r))
+	for i := ti.left; i < len(ti.value); i++ {
+		acc += int(runeWidth(ti.value[i]))
 		if acc > w {
 			return i
 		}
@@ -599,11 +633,34 @@ func (ti *TextInput) HandleKey(k KeyEvent) bool {
 }
 
 func (ti *TextInput) insert(rs ...rune) {
+	rs = printable(rs)
+	if len(rs) == 0 {
+		return
+	}
 	v := append([]rune{}, ti.value[:ti.cur]...)
 	v = append(v, rs...)
 	ti.value = append(v, ti.value[ti.cur:]...)
 	ti.cur += len(rs)
 	ti.changed()
+}
+
+// printable drops control runes (a bracketed paste can carry newlines
+// and tabs; a single-line field has no row for them) and answers the
+// original slice when nothing was dropped.
+func printable(rs []rune) []rune {
+	for i, r := range rs {
+		if r >= 0x20 && r != 0x7f {
+			continue
+		}
+		out := append([]rune{}, rs[:i]...)
+		for _, rest := range rs[i:] {
+			if rest >= 0x20 && rest != 0x7f {
+				out = append(out, rest)
+			}
+		}
+		return out
+	}
+	return rs
 }
 
 func (ti *TextInput) changed() {
@@ -678,6 +735,9 @@ type Dialog struct {
 
 	Content func(s *Screen, x, y, w, h int)
 	OnKey   func(k KeyEvent, d *Dialog) bool // content keys first (inputs)
+	// ContentMouse, when set, takes the clicks that land off the footer
+	// row (a form focuses its field); nil swallows them as before.
+	ContentMouse func(m MouseEvent) bool
 
 	Buttons  []DialogButton
 	focusBtn int
@@ -703,6 +763,9 @@ func (d *Dialog) Draw(s *Screen) {
 		for bi := len(d.Buttons) - 1; bi >= 0; bi-- {
 			b := d.Buttons[bi]
 			bx -= StringWidth(b.Label) + 4
+			if bx < ix+StringWidth(" Tab ")+1 {
+				break // a narrow screen: the rest stay keyboard-only (never drawn over the hint)
+			}
 			st := Style{Fg: theme.Bright}
 			if bi == d.focusBtn {
 				st = Style{Fg: theme.Accent}.Bold().Under()
@@ -749,16 +812,23 @@ func (d *Dialog) HandleKey(k KeyEvent) bool {
 		}
 	case KeyTab, KeyRight:
 		if len(d.Buttons) > 0 {
-			d.focusBtn = (d.focusBtn + 1) % len(d.Buttons)
+			d.focusBtn = (max(d.focusBtn, -1) + 1) % len(d.Buttons)
 			return true
 		}
 	case KeyBacktab, KeyLeft:
 		if len(d.Buttons) > 0 {
-			d.focusBtn = (d.focusBtn - 1 + len(d.Buttons)) % len(d.Buttons)
+			if d.focusBtn < 0 {
+				d.focusBtn = len(d.Buttons) - 1 // entering from the content: the last button
+			} else {
+				d.focusBtn = (d.focusBtn - 1 + len(d.Buttons)) % len(d.Buttons)
+			}
 			return true
 		}
 	case KeyEnter:
-		if len(d.Buttons) > 0 {
+		// Enter fires the focused button only: focusBtn -1 means the
+		// content (a form's fields) holds the keys, and a stray Enter must
+		// never land on a button nobody aimed at.
+		if d.focusBtn >= 0 && d.focusBtn < len(d.Buttons) {
 			d.Buttons[d.focusBtn].Action()
 			return true
 		}
@@ -771,7 +841,15 @@ func (d *Dialog) HandleMouse(m MouseEvent) bool {
 	if m.X < x || m.X >= x+w || m.Y < y || m.Y >= y+h {
 		return m.Type != MousePress // clicks outside land on the face
 	}
-	if m.Type != MousePress || len(d.Buttons) == 0 {
+	if len(d.Buttons) == 0 {
+		return true
+	}
+	if m.Type != MousePress {
+		// The wheel and the motions are the content's when it takes them
+		// (a form's open drop scrolls; the About page folds).
+		if d.ContentMouse != nil {
+			return d.ContentMouse(m)
+		}
 		return true
 	}
 	// Footer hit: map x back to the button rectangles Draw computed.
@@ -779,6 +857,9 @@ func (d *Dialog) HandleMouse(m MouseEvent) bool {
 	_, iy, iw, ih := fbox.Inner()
 	fy := iy + ih - 1
 	if m.Y != fy {
+		if d.ContentMouse != nil {
+			return d.ContentMouse(m)
+		}
 		return true
 	}
 	bx := x + 1 + iw

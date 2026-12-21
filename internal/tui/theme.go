@@ -101,12 +101,28 @@ var (
 // glyphASCII reports whether the ASCII set is active (tests, docs).
 var glyphASCII bool
 
+// asciiSafe maps the non-ASCII punctuation the service's own strings
+// carry by design (the stored-secret mask's ellipsis, the em dash inside
+// its messages, the arrow in a task label) onto the active glyph set, so
+// an ASCII frame that shows one stays pure ASCII. Identity under UTF-8,
+// where they are the design glyphs.
+func asciiSafe(s string) string {
+	if serviceGlyphs == nil {
+		return s
+	}
+	return serviceGlyphs.Replace(s)
+}
+
+// serviceGlyphs is asciiSafe's table for the seated set (nil = UTF-8).
+var serviceGlyphs *strings.Replacer
+
 // setGlyphSet seats one whole glyph vocabulary. UTF-8 is the default;
 // ASCII is chosen for a non-UTF-8 locale or S3B_TUI_ASCII=1 (see
 // asciiWanted). The ramp's last entry doubles as the dim rail under a
 // partial bar, so it must be a visible solid in both sets.
 func setGlyphSet(ascii bool) {
 	glyphASCII = ascii
+	serviceGlyphs = nil
 	if ascii {
 		glTopLeft, glTopRight, glBotLeft, glBotRight = '+', '+', '+', '+'
 		glHoriz, glVert = '-', '|'
@@ -121,6 +137,11 @@ func setGlyphSet(ascii bool) {
 			"ftp":    {Glyph: '@', Color: theme.Warn},
 			"webdav": {Glyph: '@', Color: theme.Info},
 		}
+		serviceGlyphs = strings.NewReplacer(
+			"…", glyphEllipsis, "—", glDash, "·", glSep, "•", string(glDot),
+			"✓", string(glCheck), "✗", string(glCross), "×", glTimes, "›", glCrumb,
+			"↑", glUp, "↓", glDown, "↔", glSwap, "→", "->", "‹", "<",
+		)
 		return
 	}
 	glTopLeft, glTopRight, glBotLeft, glBotRight = '╭', '╮', '╰', '╯'

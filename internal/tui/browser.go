@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
+	"github.com/MikkoP88/s3-bucket-browser/pkg/core/appsettings"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/listing"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
@@ -130,9 +131,14 @@ type Browser struct {
 	cmdOpen bool
 	cmdIn   *TextInput
 
-	toast   string
-	toastOk bool
-	toastT  time.Time
+	toast    string // the standing toast, seated in the glyph set of its flash
+	toastRaw string // the same line as flashed — a glyph-set change re-seats it
+	toastOk  bool
+	toastT   time.Time
+	// greetAfter re-seats the empty-rail greeting once the acceptance toast
+	// expires: the gate's boot flashed it behind the modal, and a user who
+	// just unlocked an empty face should not land on a silent status line.
+	greetAfter bool
 
 	panel   int // panelNone | panelXfer | panelTasks — which bottom panel holds the keys
 	xfer    []*xferRow
@@ -147,9 +153,11 @@ type Browser struct {
 	clip    []clipEntry
 	clipDir string // the prefix the clipboard was copied from (the same-folder refusal)
 
-	logs         []api.LogLine // the event log ring
-	legacyN      int           // on-disk legacy source count; -1 until counted
-	reloadWanted bool          // a change nudge or a landing job: re-list on settle
+	logs         []api.LogLine        // the event log ring
+	legacyN      int                  // on-disk legacy source count; -1 until counted
+	reloadWanted bool                 // a change nudge or a landing job: re-list on settle
+	pf           api.ProfileFileState // the profile-file session marker (refreshPf, on every sources refresh)
+	prefs        appsettings.TUIPrefs // the terminal face's persisted preferences (settings.go; read at boot, written on Save)
 
 	clipMu   sync.Mutex
 	clipText string // the OS-clipboard road's in-process buffer (OSC 52's twin)
@@ -237,10 +245,10 @@ func NewBrowser(app *App, svc *api.App, version string) *Browser {
 	b.grid.OnActivate = func(*Row) { b.openEntry() }
 	b.grid.OnHeader = func(col int) { b.sortBy(col) }
 
-	b.cmdIn = &TextInput{Prompt: ":"}
+	b.cmdIn = &TextInput{Prompt: ":", Focused: true}
 	b.cmdIn.OnSubmit = func(v string) { b.runCommand(v) }
 	b.cmdIn.OnCancel = func() { b.cmdOpen = false }
-	b.filterIn = &TextInput{Prompt: "/"}
+	b.filterIn = &TextInput{Prompt: "/", Focused: true}
 	b.filterIn.OnChange = func(v string) { b.filter = v; b.applyView() }
 	b.filterIn.OnSubmit = func(v string) { b.setFilter(v) }
 	b.filterIn.OnCancel = func() {
@@ -310,9 +318,22 @@ func (b *Browser) Draw(s *Screen) {
 	xferH, taskH, logH := b.panelHeights(h)
 	bodyH := h - 2 - xferH - taskH - logH
 
-	// Header: identity, breadcrumb, version.
+	// Header: identity, breadcrumb, the profile-file session marker (the
+	// desktop's status pill), version.
 	s.Text(1, 0, " s3b ", stAccent().Bold())
-	s.Text(7, 0, truncateFits(b.crumb(), w-StringWidth(" s3b ")-StringWidth(b.version)-10), stDim())
+	mark := truncateFits(b.pfMarker(), max(w/3, 10))
+	crumbW := w - StringWidth(" s3b ") - StringWidth(b.version) - 10
+	if mark != "" {
+		crumbW -= StringWidth(mark) + 2
+	}
+	s.Text(7, 0, truncateFits(b.crumb(), crumbW), stDim())
+	if mark != "" {
+		st := stInfo()
+		if b.pf.Dirty || !b.pf.Open {
+			st = stWarn() // unsaved: the marker is a warning, not a fact
+		}
+		s.TextRight(w-4-StringWidth(b.version), 0, mark, st)
+	}
 	s.TextRight(w-2, 0, b.version+" ", stDim())
 
 	// Source rail + listing.
@@ -381,7 +402,7 @@ func (b *Browser) Draw(s *Screen) {
 			case xr.Paused:
 				st = stWarn()
 			}
-			label := truncateFits(xr.Label, iw/2)
+			label := truncateFits(asciiSafe(xr.Label), iw/2)
 			s.Text(ix, yy, label, st)
 			// The row's right edge: the verdict or progress, then the
 			// file count before it when the job counts files.
@@ -425,7 +446,7 @@ func (b *Browser) Draw(s *Screen) {
 				line += " " + l.Source
 			}
 			s.Text(ix, iy+i, truncateFits(line, lw), st)
-			s.Text(ix+lw+2, iy+i, truncateFits(l.Message, iw-lw-2), st)
+			s.Text(ix+lw+2, iy+i, truncateFits(asciiSafe(l.Message), iw-lw-2), st)
 		}
 	}
 
@@ -570,7 +591,7 @@ func (b *Browser) drawTask(s *Screen, x, y, w int, t *api.TaskInfo, sel bool) {
 		kind += "/" + t.Phase
 	}
 	s.Text(x, y, truncateFits(kind, 14), st)
-	s.Text(x+16, y, truncateFits(t.Label, w/2-16), st)
+	s.Text(x+16, y, truncateFits(asciiSafe(t.Label), w/2-16), st)
 	tail := taskTail(t)
 	s.TextRight(x+w-2, y, tail, st)
 }
@@ -582,7 +603,7 @@ func taskTail(t *api.TaskInfo) string {
 	case api.TaskDone:
 		return string(glCheck) + " done"
 	case api.TaskError:
-		return string(glCross) + " " + truncateFits(t.Error, 24)
+		return string(glCross) + " " + truncateFits(asciiSafe(t.Error), 24)
 	case api.TaskCanceled:
 		return string(glCross) + " canceled"
 	}
@@ -590,7 +611,7 @@ func taskTail(t *api.TaskInfo) string {
 		return fmt.Sprintf("%d/%d", t.DoneUnits, t.TotalUnits)
 	}
 	if t.Current != "" {
-		return truncateFits(t.Current, 28)
+		return truncateFits(asciiSafe(t.Current), 28)
 	}
 	return t.Status
 }
@@ -657,6 +678,10 @@ func xferTail(x *xferRow) string {
 	return ""
 }
 
+// pasteOwner is a dialog payload that owns text fields (a form): the
+// paste road asks it for the focused input.
+type pasteOwner interface{ PasteTarget() *TextInput }
+
 // activeInput answers the text input that should receive typing.
 func (b *Browser) activeInput() *TextInput {
 	if m := b.app.TopModal(); m != nil {
@@ -665,6 +690,9 @@ func (b *Browser) activeInput() *TextInput {
 		}
 		if ask, ok := m.Data.(*deleteAsk); ok && ask.escalate {
 			return ask.ti
+		}
+		if po, ok := m.Data.(pasteOwner); ok {
+			return po.PasteTarget()
 		}
 		return nil
 	}
@@ -708,8 +736,18 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 		case 'l':
 			b.logOn = !b.logOn
 			return true
+		case 's':
+			b.saveProfile() // the desktop's File → Save (a never-saved container runs Save As)
+			return true
 		}
 		return false
+	}
+
+	// The source rail's own verbs come first when it holds the keys
+	// (a add, e edit, t test, n new bucket, r reconnect, Del remove,
+	// m/F10 its menu) — every other key stays the face's grammar.
+	if b.pane && b.panel == panelNone && b.railKeys(k) {
+		return true
 	}
 
 	switch k.Key {
@@ -735,6 +773,9 @@ func (b *Browser) HandleKey(k KeyEvent) bool {
 		return true
 	case KeyF8:
 		b.showProperties() // the desktop's inspector is the object's facts: here, the properties dialog
+		return true
+	case KeyF12:
+		b.promptSettings() // the desktop's Settings sheet (F12 is not a terminal key everywhere; :settings too)
 		return true
 	case KeyDelete:
 		if b.panel == panelNone {
@@ -936,6 +977,15 @@ func (b *Browser) HandleMouse(m MouseEvent) bool {
 	}
 	if b.src.HandleMouse(m) {
 		b.pane = true
+		// The tree's grammar: a left click opens the row, a right click
+		// opens the row's menu (the row under the pointer, seated or not).
+		if m.Type == MousePress && b.src.Sel >= 0 && b.src.Sel < len(b.sources) {
+			if m.Button == ButtonRight {
+				b.openSourceMenu(m.X, m.Y)
+			} else if m.Button == ButtonLeft {
+				b.dial(b.src.Sel)
+			}
+		}
 		return true
 	}
 	if b.grid.HandleMouse(m) {
@@ -1301,6 +1351,7 @@ func (b *Browser) openContextMenu(mx, my int) {
 		{MenuItem{Separator: true}, nil},
 		{MenuItem{Label: "Download" + glyphEllipsis, Accelerator: "d", Disabled: !has || e.IsDir}, b.promptDownload},
 		{MenuItem{Label: "Copy", Accelerator: "c", Disabled: !has || !s3}, b.copyMarked},
+		{MenuItem{Label: "Copy URL", Disabled: !has}, b.copyUrls},
 		{MenuItem{Label: "Paste here", Accelerator: "v", Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
 		{MenuItem{Separator: true}, nil},
 		{MenuItem{Label: "Upload" + glyphEllipsis, Accelerator: "u", Disabled: ro}, b.promptUpload},
@@ -1376,6 +1427,14 @@ func (b *Browser) refreshSources() {
 		return
 	}
 	b.sources = srcs
+	b.refreshPf() // the header's session marker rides the same refresh
+	b.rebuildRail()
+}
+
+// rebuildRail composes the rail rows over the seated source list — on
+// a refresh, and on a glyph-set change (the glyphs are baked into a
+// row when it is composed).
+func (b *Browser) rebuildRail() {
 	rows := make([]Row, len(b.sources))
 	for i, src := range b.sources {
 		bd, ok := typeBadges[src.Type]
@@ -1444,6 +1503,10 @@ func (b *Browser) dial(i int) {
 		}
 		b.s3 = true
 		b.bucket = src.Bucket
+		// A bucket-scoped source seats on its bucket's root — the S3
+		// prefix form (openEntry's law): "" names the root, "/" is a
+		// prefix nothing has and lists an empty view.
+		b.prefix = ""
 	}
 	// The seat follows the dial: crumb() and the rail read b.sel.
 	b.sel = i
@@ -1679,7 +1742,16 @@ func (b *Browser) onMsg(m AppMsg) {
 		}
 	case MsgTick:
 		if b.toast != "" && time.Since(b.toastT) >= toastTTL {
-			b.toast = ""
+			b.toast, b.toastRaw = "", ""
+			if b.greetAfter {
+				// once: the acceptance's own toast gives way to the greeting
+				// it replaced — an empty face says how to seat a source
+				b.greetAfter = false
+				if len(b.sources) == 0 {
+					b.flash(b.noSourcesHint(), false)
+				}
+			}
+			b.app.MarkDirty() // the status line changed: the frame follows on an idle face too
 		}
 	}
 }
@@ -1802,7 +1874,11 @@ func (b *Browser) fail(err error) {
 }
 
 func (b *Browser) flash(msg string, ok bool) {
-	b.toast, b.toastOk, b.toastT = msg, ok, time.Now()
+	// A service string (a refusal, a wrapped error) reaches the frame here:
+	// its own punctuation lands in the seated glyph set with it — and the
+	// raw line stays beside it, so a glyph-set change re-seats a standing
+	// toast instead of leaving it in the set it was flashed under.
+	b.toast, b.toastRaw, b.toastOk, b.toastT = asciiSafe(msg), msg, ok, time.Now()
 }
 
 // applyView re-filters and re-sorts into grid rows.
@@ -2177,7 +2253,7 @@ func (b *Browser) confirmDelete() {
 	if b.refuseReadOnly("delete") {
 		return
 	}
-	ask := &deleteAsk{ents: ents, ti: &TextInput{Placeholder: `type "delete"`}}
+	ask := &deleteAsk{ents: ents, ti: &TextInput{Placeholder: `type "delete"`, Focused: true}}
 	shown := min(len(ents), 3)
 	d := &Dialog{
 		Title:  "Delete",
@@ -2276,10 +2352,10 @@ func (b *Browser) confirmDelete() {
 			return // the user already walked away
 		}
 		if err != nil {
-			ask.err = err.Error()
+			ask.err = asciiSafe(err.Error())
 			return
 		}
-		ask.preview, ask.ready, ask.escalate = p.line, true, p.escalate
+		ask.preview, ask.ready, ask.escalate = asciiSafe(p.line), true, p.escalate
 		if ask.escalate {
 			d.Height += 3 // the typed escalation's rows
 		}
@@ -2372,6 +2448,12 @@ func (b *Browser) upload(p string) {
 	if b.refuseReadOnly("upload") {
 		return // the seat may have moved while the prompt was open
 	}
+	// A conflict preset from Settings (overwrite / skip / rename) is the
+	// user's standing answer: no pre-check, no question — as on the desktop.
+	if preset := b.conflictPreset(); preset != "" {
+		b.startUpload(p, preset, nil)
+		return
+	}
 	dest := b.uploadDest()
 	goValue(b.app, func() ([]api.ConflictInfo, error) {
 		return b.svc.CheckConflicts(nil, []string{p}, dest)
@@ -2438,6 +2520,10 @@ func downloadItems(src, bucket, prefix string, files []listing.Entry) ([]api.Dow
 
 func (b *Browser) download(ents []listing.Entry, dir string) {
 	src, bucket, prefix := b.sourceName(), b.bucket, b.prefix
+	if preset := b.conflictPreset(); preset != "" {
+		b.startDownload(ents, dir, preset, nil) // the standing answer: no pre-check, no question
+		return
+	}
 	_, xi := downloadItems(src, bucket, prefix, ents)
 	dest := api.XferDest{Kind: "local", Dir: dir}
 	goValue(b.app, func() ([]api.ConflictInfo, error) {
@@ -2776,6 +2862,10 @@ func (b *Browser) pasteInto() {
 		keys[i] = c.key
 		items[i] = api.XferItem{Source: "", Bucket: srcBucket, Key: c.key, IsDir: strings.HasSuffix(c.key, "/")}
 	}
+	if preset := b.conflictPreset(); preset != "" {
+		b.runPaste(srcBucket, keys, dstBucket, dstPrefix, preset, nil) // the standing answer
+		return
+	}
 	dest := api.XferDest{Kind: "s3", Source: b.sourceName(), Bucket: dstBucket, Dir: dstPrefix}
 	goValue(b.app, func() ([]api.ConflictInfo, error) {
 		return b.svc.CheckConflicts(items, nil, dest)
@@ -2934,7 +3024,7 @@ func (b *Browser) showHelp() {
 // ── shared input dialog ───────────────────────────────────────────────────
 
 func (b *Browser) promptInput(title, label, initial string, apply func(string)) {
-	ti := &TextInput{Placeholder: label}
+	ti := &TextInput{Placeholder: label, Focused: true}
 	ti.SetValue(initial)
 	commit := func() {
 		v := strings.TrimSpace(ti.Value())
@@ -3003,6 +3093,52 @@ func (b *Browser) runCommand(line string) {
 		b.reload()
 	case "sources":
 		b.pane, b.panel = true, panelNone
+		if len(fields) > 1 { // :sources NAME seats it
+			name := strings.Join(fields[1:], " ")
+			for i, src := range b.sources {
+				if strings.EqualFold(src.Name, name) {
+					b.dial(i)
+					return
+				}
+			}
+			b.flash("unknown source: "+name, false)
+		}
+	case "source-new", "add-source":
+		b.addSource()
+	case "source-edit":
+		b.editSeated()
+	case "source-remove":
+		b.promptRemoveSource()
+	case "source-test":
+		if b.seated() {
+			b.testSource(b.sel)
+		}
+	case "source-reconnect":
+		if b.seated() {
+			b.reconnect(b.sel)
+		}
+	case "bucket-new":
+		b.promptNewBucket(b.sourceName())
+	case "copy-url":
+		b.copyUrls()
+	case "profile-new":
+		b.promptProfileNew()
+	case "profile-open":
+		b.promptProfileOpen()
+	case "profile-save", "save":
+		b.saveProfile()
+	case "profile-save-as", "save-as":
+		b.promptProfileSaveAs()
+	case "profile-close":
+		b.closeProfile()
+	case "settings":
+		b.promptSettings()
+	case "about":
+		b.promptAbout(0)
+	case "license":
+		b.promptAbout(1)
+	case "clear", "clear-all":
+		b.promptClearAll()
 	case "xfers":
 		b.toggleXfers()
 	case "clear-xfers":

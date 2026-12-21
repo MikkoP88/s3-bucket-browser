@@ -53,10 +53,13 @@ func licenseState() LicenseState {
 // the identity the gate renders.
 func (a *App) GetLicenseState() LicenseState { return licenseState() }
 
-// AcceptLicense records acceptance of the current license (face: "gui"
-// or "cli") and returns the state after the write.
+// AcceptLicense records acceptance of the current license (face: "gui",
+// "tui" or "cli" — anything else is recorded as the desktop's) and returns
+// the state after the write.
 func (a *App) AcceptLicense(face string) (LicenseState, error) {
-	if face != "cli" {
+	switch face {
+	case "cli", "tui":
+	default:
 		face = "gui"
 	}
 	rec := appsettings.LicenseAcceptance{

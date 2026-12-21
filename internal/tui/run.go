@@ -46,8 +46,15 @@ func boot(app *App, version string, seed func(svc *api.App)) (*api.App, *Browser
 		seed(svc)
 	}
 	b := NewBrowser(app, svc, version)
+	b.prefs = svc.GetTUISettings()
+	if ascii, forced := b.prefs.GlyphsMode(); forced {
+		setGlyphSet(ascii) // a pinned glyph set outranks the locale's
+	}
 	app.SetRoot(b)
 	api.SetClipboardTextSink(b.clipboardText)
+	if st := svc.GetLicenseState(); st.Required {
+		b.pushLicenseGate(st) // a fresh install boots behind the desktop's gate
+	}
 	return svc, b
 }
 

@@ -1259,9 +1259,12 @@ the rail) dials a source; Tab walks between rail and listing; the
 crumb line names the seat. The listing is folders-first with
 humanized sizes; `/` starts a live filter; `:` opens the command
 bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
-`mkdir NAME`, `rm`, `sources`, `xfers`, `clear-xfers`, `tasks`,
-`clear-tasks`, `log`, `clear-log`, `repaint`, `import-legacy`,
-`help`, `q`).
+`mkdir NAME`, `rm`, `sources [NAME]`, `source-new`, `source-edit`,
+`source-remove`, `source-test`, `source-reconnect`, `bucket-new`,
+`copy-url`, `profile-new`, `profile-open`, `profile-save`,
+`profile-save-as`, `profile-close`, `settings`, `about`, `license`,
+`clear`, `xfers`, `clear-xfers`, `tasks`, `clear-tasks`, `log`,
+`clear-log`, `repaint`, `import-legacy`, `help`, `q`).
 
 | Key | Does |
 | --- | --- |
@@ -1273,6 +1276,8 @@ bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
 | `c` · `v` · Ctrl+C | copy · paste (S3) · copy — Ctrl+C never quits |
 | Space · Ctrl+Click | mark items |
 | F8 · Alt+Enter · F1 | properties (the inspector) · properties · key map |
+| F12 · Ctrl+S | Settings (six pages — Alt or Ctrl + Left/Right turns them) · save the profile file |
+| rail: `a` · `e` · `t` · `n` · `r` · Del | with the rail focused: add · edit · test · reconnect · new bucket · remove a source (F10 / `m` its menu) |
 | F5 · `r` · Tab | refresh · refresh · rail ↔ listing |
 | Esc | cancel a listing in flight · close · clear the filter · unmark |
 | Ctrl+L · `:repaint` | event log drawer · full repaint (a torn frame, a stray line from a background job) |
@@ -1283,6 +1288,27 @@ Marked items are what the write verbs act on; with nothing marked,
 the selected row acts. A refresh keeps the marked batch, a view change
 drops it. `d` asks for a destination folder that must already exist —
 each file lands in it under its own name.
+
+A fresh installation first asks the license question the GUI asks —
+the terms under *License acceptance*, *I accept* the focused default
+(Esc is no answer), *I decline* leaving Exit as the one verb — and
+records the answer in the config folder, once; every launch after that
+boots straight into the browser. The face carries the desktop's source
+workflow: `a` on the rail opens the source editor (every engine the GUI
+has, Test and the bucket / folder pickers over the typed connection,
+Save seats the source — one bucket per S3 source); the profile file
+(`:profile-new` / `:profile-open` / `:profile-save-as`, an encrypted
+`.s3bprofile`; Ctrl+S saves; the header shows `profile: NAME ●` or
+`● N unsaved sources`); `:copy-url` for the selected rows' addresses;
+`F12` / `:settings` (glyphs, the conflict policy, the timeouts, the
+transfer engine, the log file, secure storage — nothing applies until
+Save, and a dirty draft asks before it is dropped); `:about` /
+`:license`; and `:clear`, the workspace back to a fresh boot's state
+while running transfers keep running. Every dialog follows the GUI's
+grammar: Cancel is the focused default on every guard, Enter takes the
+focused button, Esc cancels, and a dialog with fields is one Tab ring
+(the keys start on the first field; Tab off the last lands on the first
+button).
 
 Quitting is guarded the way the desktop's is: `q`, Ctrl+Q and `:q` all
 ask first when a transfer, a task, an editor session or an unsaved
@@ -1335,7 +1361,9 @@ first set of `LC_ALL`, `LC_CTYPE`, `LANG` names no UTF-8 — `C`,
 `POSIX`, an ISO-8859 locale) it falls back to a pure-ASCII glyph
 set (`+`, `-`, `|`, `*`, `x`, `...`) so nothing renders as garbage.
 `S3B_TUI_ASCII=1` and `S3B_TUI_UTF8=1` force either set regardless
-of locale. Colors negotiate `COLORTERM`/`TERM` (truecolor, 256, 16,
+of locale, and Settings → Appearance → Glyphs stores the choice
+(`tuiprefs.json`) and applies it at once — the rail and the listing
+redraw in the chosen set. Colors negotiate `COLORTERM`/`TERM` (truecolor, 256, 16,
 mono) and `NO_COLOR` is honored.
 
 **Mouse.** `S3B_TUI_MOUSE=0` turns SGR mouse tracking off for

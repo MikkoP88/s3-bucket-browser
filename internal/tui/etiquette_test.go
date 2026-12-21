@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
+	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
 
 // Terminal-etiquette pins: the face must behave in a bare CLI
@@ -132,6 +133,24 @@ func TestGlyphSetRoundTrip(t *testing.T) {
 	}
 }
 
+// TestAsciiSafeMapsServicePunctuation pins the frame's boundary law: a
+// service string's own punctuation (the em dash, the ellipsis, the arrow
+// in a task label) lands in the seated glyph set — the ASCII set stays
+// pure ASCII, UTF-8 is the identity.
+func TestAsciiSafeMapsServicePunctuation(t *testing.T) {
+	const svc = "1 unsaved session source(s) exist — save them first (Save profile file as…) → done • ✓ ✗ × › ↑ ↓ ↔ ‹ ·"
+	useGlyphSet(t, false)
+	if got := asciiSafe(svc); got != svc {
+		t.Fatalf("UTF-8 must be the identity, got %q", got)
+	}
+	useGlyphSet(t, true)
+	got := asciiSafe(svc)
+	assertPureASCII(t, "service string", []string{got})
+	if want := "1 unsaved session source(s) exist - save them first (Save profile file as...) -> done * * x x > ^ v <> < |"; got != want {
+		t.Fatalf("ASCII mapping = %q, want %q", got, want)
+	}
+}
+
 // TestAsciiWantedLocaleTable pins the locale rule: the first set of
 // LC_ALL, LC_CTYPE, LANG decides — no UTF-8/UTF8 in its name means the
 // ASCII glyph set; nothing set means UTF-8 (the modern default); the
@@ -186,6 +205,7 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		t.Fatal("S3B_TUI_ASCII=1 must seat the ASCII glyph set at boot")
 	}
 	waitRows(t, app, b, 4)
+	screenToBuffer(app) // the "about copied" state writes OSC 52: never to the test host's stdout
 
 	// A long name exercises the "..." truncation marker in the grid.
 	long := strings.Repeat("long-name-", 8) + ".txt"
@@ -256,6 +276,95 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		// swaps).
 		{"delete confirm", func() { app.handle(KeyEvent{Key: KeyDelete}) }, func() {}, "Delete"},
 		{"delete counted", func() { waitReady(t, app) }, func() { app.PopModal() }, "file(s)"},
+		// The setup phase and the windows the desktop's Help menu owns.
+		{"license gate", func() { b.pushLicenseGate(gateState(true)) }, func() { app.PopModal() }, "I accept"},
+		{"license gate busy", func() {
+			b.pushLicenseGate(gateState(true))
+			app.TopModal().Data.(*gateAsk).busy = true
+		}, func() { app.PopModal() }, "Recording the acceptance"},
+		{"license gate refused", func() {
+			b.pushLicenseGate(gateState(true))
+			app.TopModal().Data.(*gateAsk).err = "Could not record the acceptance: " + glDash + " the store is read-only"
+		}, func() { app.PopModal() }, "read-only"},
+		{"license declined", func() { b.pushLicenseDeclined() }, func() { app.PopModal() }, "next launch"},
+		{"about window", func() { b.promptAbout(0) }, func() { app.PopModal(); pumpEvents(t, app) }, "Publisher"},
+		{"license page", func() { b.promptAbout(1) }, func() { app.PopModal(); pumpEvents(t, app) }, "Licensed under"},
+		{"third-party page", func() { b.promptAbout(2) }, func() { app.PopModal(); pumpEvents(t, app) }, "Third-party components"},
+		{"about copied", func() {
+			b.promptAbout(1)
+			app.TopModal().Data.(*aboutAsk).copy(b)
+		}, func() { app.PopModal(); pumpEvents(t, app) }, "Copied:"},
+		{"clear all confirm", func() { b.promptClearAll() }, func() { app.PopModal() }, "freshly opened"},
+		{"source editor s3", func() { b.editSource(profile.Source{Type: profile.TypeS3, Color: sourceColors[0].Hex}, false) }, func() { app.PopModal() }, "Endpoint URL"},
+		{"source editor remote", func() {
+			b.editSource(profile.Source{Type: profile.TypeSFTP, Host: strings.Repeat("long-host-", 5), Color: sourceColors[0].Hex}, false)
+		}, func() { app.PopModal() }, "Start directory"},
+		{"source editor local", func() {
+			b.editSource(profile.Source{Type: profile.TypeLocal, LocalRoot: root, Color: sourceColors[0].Hex}, false)
+		}, func() { app.PopModal() }, "Folder"},
+		{"source editor type drop", func() {
+			b.editSource(profile.Source{Type: profile.TypeS3, Color: sourceColors[0].Hex}, false)
+			ed := app.TopModal().Data.(*sourceEdit)
+			ed.form.Focus(ed.fType)
+			ed.form.ShowDrop(ed.fType)
+		}, func() { app.PopModal() }, "SFTP"},
+		{"source editor refused", func() {
+			b.editSource(profile.Source{Type: profile.TypeS3, Color: sourceColors[0].Hex}, false)
+			app.TopModal().Data.(*sourceEdit).setStatus("Bucket is required "+glDash+" an S3 data source is one bucket", false, false)
+		}, func() { app.PopModal() }, "Bucket is required"},
+		{"remove source confirm", func() { b.promptRemoveSource() }, func() { app.PopModal() }, "Remove"},
+		{"profile new", func() { b.promptProfileNew() }, func() { app.PopModal() }, "Repeat password"},
+		{"profile open", func() { b.promptProfileOpen() }, func() { app.PopModal() }, "Password"},
+		{"profile save as", func() { b.promptProfileSaveAs() }, func() { app.PopModal() }, "New password"},
+		{"profile refused", func() {
+			b.promptProfileNew()
+			app.TopModal().Data.(*formAsk).setStatus("Passwords do not match "+glDash+" try again", false)
+		}, func() { app.PopModal() }, "do not match"},
+		{"profile busy", func() {
+			b.promptProfileSaveAs()
+			app.TopModal().Data.(*formAsk).start("Saving" + glyphEllipsis)
+		}, func() { app.PopModal() }, "Saving"},
+		// The settings sheet: every page, a refused flip, the unsaved
+		// marker, a staged reset, the discard confirm.
+		{"settings appearance", func() { openSettingsPage(t, app, b, 0) }, func() { closeSheet(app) }, "Glyphs"},
+		{"settings transfers", func() { openSettingsPage(t, app, b, 1) }, func() { closeSheet(app) }, "Conflict policy"},
+		{"settings network", func() { openSettingsPage(t, app, b, 2) }, func() { closeSheet(app) }, "Compare timeout"},
+		{"settings engine", func() { openSettingsPage(t, app, b, 3) }, func() { closeSheet(app) }, "Multipart part size"},
+		{"settings logging", func() { openSettingsPage(t, app, b, 4) }, func() { closeSheet(app) }, "Save logs to file"},
+		{"settings logging custom", func() {
+			st := openSettingsPage(t, app, b, 4)
+			fieldOf(t, st, "Save logs to file").Choice = 2 // custom: the folder row and its picker hint
+			st.show(4)
+		}, func() { closeSheet(app) }, "lists the folders"},
+		{"settings security", func() { openSettingsPage(t, app, b, 5) }, func() { closeSheet(app) }, "Secure storage"},
+		{"settings security refused", func() {
+			st := openSettingsPage(t, app, b, 5)
+			fieldOf(t, st, "Secure storage (data at rest)").Changed(fieldOf(t, st, "Secure storage (data at rest)"))
+		}, func() { closeSheet(app) }, "OS keyring unavailable"},
+		{"settings unsaved", func() {
+			st := openSettingsPage(t, app, b, 0)
+			fieldOf(t, st, "Glyphs").Choice = 2
+			st.show(0)
+		}, func() { closeSheet(app) }, "unsaved changes"},
+		{"settings reset staged", func() {
+			openSettingsPage(t, app, b, 0).reset()
+		}, func() { closeSheet(app) }, "defaults staged"},
+		{"settings confirm discard", func() {
+			st := openSettingsPage(t, app, b, 0)
+			fieldOf(t, st, "Glyphs").Choice = 2
+			st.close()
+			waitModal(t, app, "Unsaved changes")
+		}, func() { closeSheet(app) }, "Discard unsaved changes?"},
+		// A service string carries its own punctuation (the em dash, the
+		// ellipsis, the arrow): the frame maps it onto the seated set.
+		{"service message toast", func() {
+			b.flash("1 unsaved session source(s) exist — save them first (Save profile file as…) or close the session", false)
+		}, func() { b.toast = "" }, "save them first"},
+		{"service message log", func() {
+			b.logOn = true
+			b.logs = []api.LogLine{{Time: time.Now(), Level: api.LogWarn, Scope: "delete", Source: "lab",
+				Message: "deleted 1 of 2 object(s) — s3://lab → s3://lab/backup…"}}
+		}, func() { b.logOn = false; b.logs = nil }, "deleted 1 of 2"},
 		{"error toast", func() { b.flash(string(glCross)+" "+strings.Repeat("the wire refused the request; ", 4), false) }, func() { b.toast = "" }, "the wire"},
 	}
 	for _, st := range states {

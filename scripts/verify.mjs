@@ -2779,6 +2779,59 @@ async function tuiBattery() {
   let r = await cli(['source', 'add', 'lab', '--type', 'local', '--root', world], { cfg, nokeyring: true });
   need(r.code === 0, 'tui lab source add: ' + r.out + r.err);
 
+  // licenseAccepted seats the first-launch acceptance the gate records
+  // (license.json in the config dir, face "tui") so a row that is not
+  // about the gate boots past it — TUI-19 pins the gate itself on fresh
+  // config dirs of its own.
+  const licenseAccepted = async (dir) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'license.json'), JSON.stringify({
+      accepted: true, license: 'PolyForm Internal Use License', version: '1.0.0',
+      acceptedAt: '2026-01-01T00:00:00Z', acceptedBy: 'verify', face: 'tui',
+    }, null, 2));
+  };
+  await licenseAccepted(cfg);
+
+  // tuiFooter answers whether the frame's dialog footer carries every
+  // label: the footer is the line with the " Tab " hint, its buttons drawn
+  // right-aligned as " Label " — a title or a message repeating a word
+  // ("Clear All", "Save logs to file") never counts. The frame trims
+  // trailing blanks, so the rightmost button ends the line without its
+  // closing space.
+  const tuiFooter = (fr, labels) => (fr.lines || []).some((l) => l.includes(' Tab ') && labels.every((x) => l.includes(' ' + x + ' ') || l.endsWith(' ' + x)));
+
+  // tuiBtn clicks a dialog button by label: the press lands two cells
+  // inside the " Label " of the bottom-most footer line (x is the leading
+  // space's column, the SGR report is 1-based). The press works whatever
+  // holds the keys: the buttons are a mouse surface.
+  const tuiBtn = (fr, send, label) => {
+    const lines = fr.lines || [];
+    for (let y = lines.length - 1; y >= 0; y--) {
+      const l = lines[y];
+      if (!l.includes(' Tab ')) continue;
+      let x = l.lastIndexOf(' ' + label + ' ');
+      if (x < 0 && l.endsWith(' ' + label)) x = l.length - label.length - 1;
+      if (x < 0) continue;
+      send('\x1b[<0;' + (x + 4) + ';' + (y + 1) + 'M');
+      return true;
+    }
+    return false;
+  };
+
+  // tuiMarker reads the header's session marker ("• N unsaved source(s)")
+  // off row 0: the count of session-only sources, -1 when the marker is
+  // absent (a saved profile file, an empty session).
+  const tuiMarker = (fr) => {
+    const m = /(\d+) unsaved source/.exec(fr.lines[0] || '');
+    return m ? Number(m[1]) : -1;
+  };
+
+  // tuiNameRow answers a form row's text by its label (the label column is
+  // padded, so "Name" never matches "Namespace") — the value cell of a
+  // field as the frame shows it.
+  // a dialog row: the frame's left border, the label, then the value column
+  const tuiNameRow = (fr, label) => (fr.lines || []).find((l) => new RegExp('^ *[│|]' + label + '\\s{2,}').test(l)) || '';
+
   // tuiDrive spawns "s3b tui" over pipes and hands the row three
   // primitives: send (raw bytes to stdin — one write per chunk, the
   // parser reads chunks), waitNext (a frame the cursor has not yet
@@ -2786,11 +2839,14 @@ async function tuiBattery() {
   // earlier state), and waitForExit. Closing stdin quits (EOF), so a
   // row may end by :q or by draining the pipe — both contracts get
   // pinned. The frame file is APPEND-mode JSONL, one record per flush.
-  const tuiDrive = (drive, args = ['tui']) => new Promise((resolve, reject) => {
+  // extraEnv rides over the defaults — S3B_CONFIG first: a row may boot
+  // its own config dir (the gate row's fresh installs, the settings
+  // sheet's isolated preference file).
+  const tuiDrive = (drive, args = ['tui'], extraEnv = {}) => new Promise((resolve, reject) => {
     const framesPath = path.join(ART, 'tui-frames-' + RUNID + '-' + (++tuiSeq) + '.jsonl');
     const child = spawn(CLI_EXE, args, {
       cwd: ROOT, windowsHide: true,
-      env: { ...process.env, S3B_CONFIG: cfg, S3B_NO_KEYRING: '1', S3B_TUI_SIZE: '100x24', S3B_TUI_FRAMES: framesPath },
+      env: { ...process.env, S3B_CONFIG: cfg, S3B_NO_KEYRING: '1', S3B_TUI_SIZE: '100x24', S3B_TUI_FRAMES: framesPath, ...extraEnv },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let out = ''; child.stdout.on('data', (d) => { out += d; });
@@ -3743,6 +3799,350 @@ async function tuiBattery() {
       need(gone.w === 100 && gone.h === 24, 'geometry ' + gone.w + 'x' + gone.h + ' != 100x24');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'F6 / :tasks toggle the tasks panel over the finished job, :clear-tasks drops it from both managers';
+    });
+  });
+
+  await verify({ id: 'TUI-19', area: 'tui', action: 'First-launch license gate: the terms, I accept records face "tui" and unlocks the face, I decline locks it with Exit as the one verb', ds: 'local FS', scenario: 'a fresh install boots behind the desktop face\'s own gate — the product, the four terms, the license line and the copyright under "License acceptance", I accept the focused default, Esc no answer at all (the question has no cancel); Enter records the acceptance through the service (license.json in the config folder: accepted, face "tui", the exact license name and version, the time) and the face unlocks under "License accepted — the face is unlocked" on the status line (the empty-rail greeting it replaced returns once that toast expires), :q exiting clean, and the next boot never asks again (Ctrl+Q quits at once); on another fresh install Tab (I decline) + Enter swaps in the "License declined" card — the application cannot start, the terms come back on the next launch — whose one verb Exit quits 0 with NOTHING written to the config folder, so the boot after it asks again. The gate\'s refused write and its Ctrl+Q through the exit guard are pinned hermetically by TestLicenseGateRefusedWriteKeepsAsking and TestLicenseGateCtrlQRidesTheExitGuard', face: 'TUI' }, async () => {
+    const gateCfg = path.join(ART, 'tui-gate-config');
+    const declinedCfg = path.join(ART, 'tui-gate-declined');
+    for (const d of [gateCfg, declinedCfg]) {
+      await rm(d, { recursive: true, force: true });
+      await mkdir(d, { recursive: true });
+    }
+    const gate = (fr) => tuiHas(fr, 'License acceptance') && tuiHas(fr, 'I accept') && tuiHas(fr, 'I decline');
+    const bootPast = async (send, waitNext, waitForExit) => {
+      const boot = await waitNext((fr) => tuiHas(fr, 'No sources yet') && !tuiHas(fr, 'I accept'), 'an accepted install booting past the gate', 15000);
+      need((boot.lines[0] || '').includes(VERSION), 'header must carry the build version: ' + boot.lines[0]);
+      send('\x11'); // Ctrl+Q — a clean session quits now, no guard
+      const code = await waitForExit();
+      need(code === 0, 'Ctrl+Q on a clean session must exit 0, got ' + code);
+    };
+    // A — accept on a fresh install
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      const g = await waitNext(gate, 'the first-launch license gate', 15000);
+      // the second term wraps inside the gate: the frame read as one text
+      const gateText = (g.lines || []).map((l) => l.replace(/[│╭╮╰╯─]/g, ' ')).join(' ').replace(/\s+/g, ' ');
+      for (const want of ['S3 Bucket Browser (s3b)', 'Before the application unlocks', 'Internal use only', 'No distribution to third parties or as part of any external-facing offering.', 'Notices, attribution and license marks must be preserved.', 'The full license text is the authoritative version of these terms.', 'PolyForm Internal Use License 1.0.0.', 'Copyright (c) 2026 Mikko Pesonen (MikkoP88).']) {
+        need(gateText.includes(want), 'the gate must carry ' + JSON.stringify(want) + ': ' + (g.lines || []).join(' / ').slice(0, 400));
+      }
+      need(tuiFooter(g, ['I decline', 'I accept']) && !tuiHas(g, 'Cancel'), 'the gate must offer I decline and I accept — never a cancel: ' + (g.lines || []).join(' / ').slice(0, 300));
+      send('\x1b'); // Esc is no answer: the question has no cancel (a lone chunk — the parser law)
+      await sleep(120);
+      send('\r'); // Enter rides the focused I accept
+      // the acceptance is a toast on the status line: for its TTL it stands
+      // where the boot's empty-rail greeting flashed (behind the gate); the
+      // gate itself is gone from the frame and the browser sits under it
+      const unlocked = await waitNext((fr) => tuiHas(fr, 'License accepted') && !tuiHas(fr, 'I accept') && !tuiHas(fr, 'License acceptance'), 'the unlocked face — the acceptance on the status line');
+      need((unlocked.lines || []).some((l) => l.includes('Sources')) && (unlocked.lines || []).some((l) => l.includes('Modified')), 'the unlocked face must be the browser under the toast: ' + (unlocked.lines || []).join(' / ').slice(0, 300));
+      // once that toast expires the greeting it replaced is back (once)
+      await waitNext((fr) => tuiHas(fr, 'No sources yet') && !tuiHas(fr, 'License accepted'), 'the empty-rail greeting after the acceptance toast', 12000);
+      send(':q\r');
+      const code = await waitForExit();
+      need(code === 0, ':q after the acceptance must exit 0, got ' + code);
+    }, ['tui'], { S3B_CONFIG: gateCfg });
+    const rec = JSON.parse(await readFile(path.join(gateCfg, 'license.json'), 'utf8'));
+    need(rec.accepted === true && rec.face === 'tui' && rec.license === 'PolyForm Internal Use License' && rec.version === '1.0.0' && typeof rec.acceptedAt === 'string' && rec.acceptedAt !== '', 'license.json must record the acceptance on face tui: ' + JSON.stringify(rec));
+    // B — the next boot never asks again
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => { await bootPast(send, waitNext, waitForExit); }, ['tui'], { S3B_CONFIG: gateCfg });
+    // C — decline on a second fresh install: the card, Exit, nothing written
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await waitNext(gate, 'the gate on the second fresh install', 15000);
+      send('\t\r'); // Tab -> I decline (the focused default is I accept), Enter
+      const card = await waitNext((fr) => tuiHas(fr, 'License declined') && tuiHas(fr, 'cannot start without accepting the license') && tuiHas(fr, 'next launch'), 'the declined card');
+      need(tuiFooter(card, ['Exit']) && !tuiHas(card, 'I accept'), 'the declined card must offer Exit alone: ' + (card.lines || []).join(' / ').slice(0, 300));
+      send('\r'); // Exit — through the exit guard like every quit
+      const code = await waitForExit();
+      need(code === 0, 'Exit on the declined card must exit 0, got ' + code);
+    }, ['tui'], { S3B_CONFIG: declinedCfg });
+    let written = null;
+    try { written = await readFile(path.join(declinedCfg, 'license.json'), 'utf8'); } catch { /* absent — the law */ }
+    need(written === null, 'a decline must write no acceptance: ' + written);
+    // D — the boot after a decline asks again (Ctrl+Q behind the gate quits)
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await waitNext(gate, 'the gate asking again after a decline', 15000);
+      send('\x11'); // the gate answers Ctrl+Q itself — the exit guard
+      const code = await waitForExit();
+      need(code === 0, 'Ctrl+Q behind the gate must exit 0, got ' + code);
+    }, ['tui'], { S3B_CONFIG: declinedCfg });
+    return 'fresh install asks with the desktop\'s terms, Esc inert, I accept records face tui and unlocks, the next boot skips the gate, I decline locks the face with Exit alone and writes nothing, the boot after asks again';
+  });
+
+  await verify({ id: 'TUI-20', area: 'tui', action: 'Settings sheet: F12 and :settings, six pages under Alt/Ctrl + Left/Right, the unsaved-changes guard, Save applies the glyph set at once', ds: 'local FS', scenario: 'F12 opens the Settings sheet on Appearance with its title, Cancel and the page-turn hint, Esc closes a clean sheet and :settings opens it again; Alt+Right walks File transfers (the conflict policy), Network (the timeouts), Transfer engine (the multipart knobs), Logging (the log-file rows) and Security (the secure-storage toggle with the honest "OS keyring unavailable" under S3B_NO_KEYRING=1), Ctrl+Right wraps to Appearance, Alt+Left and Ctrl+Left walk back; Right on the Glyphs choice stages "ASCII (7-bit)" and the status line swaps the hint for "• unsaved changes", Esc on the dirty sheet asks "Discard unsaved changes?" (one dialog on the frame — the sheet leaves it for the confirm) where Enter rides the focused Cancel and the sheet returns with the draft, and Tab ×3 + Enter (the keys walk the footer to Save) closes the sheet with "✓ Settings saved" on a frame that is now PURE ASCII (folders draw ">", the check "*", the rail badge "#", the dash "-"), tuiprefs.json storing glyphs=ascii, the reopened sheet reading the stored value back clean. The page-fold, the busy rest, the failed store and the security toggle are pinned hermetically by TestSettingsSheetGrammar, TestSettingsSecurityAndLogging and TestSettingsShowsStoredValues', face: 'TUI' }, async () => {
+    const scfg = path.join(ART, 'tui-settings-config');
+    await rm(scfg, { recursive: true, force: true });
+    await mkdir(scfg, { recursive: true });
+    await licenseAccepted(scfg); // the row is not about the gate
+    let r = await cli(['source', 'add', 'lab', '--type', 'local', '--root', world], { cfg: scfg, nokeyring: true });
+    need(r.code === 0, 'tui settings lab source add: ' + r.out + r.err);
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      send('\x1b[24~'); // F12
+      const sheet = await waitNext((fr) => tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'Glyphs') && tuiHas(fr, 'Auto (locale)'), 'the Settings sheet');
+      need(tuiHas(sheet, 'Settings') && tuiFooter(sheet, ['Reset to defaults', 'Cancel', 'Save']) && tuiHas(sheet, 'turns the pages'), 'the sheet must carry its title, its three buttons and the page-turn hint: ' + (sheet.lines || []).join(' / ').slice(0, 300));
+      send('\x1b'); // Esc closes a clean sheet
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'beta.bin'), 'the sheet closed by Esc');
+      send(':settings\r');
+      await waitNext((fr) => tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'Auto (locale)'), ':settings opens the sheet');
+      // the tab strip shows every label on every page — a page's oracle
+      // is its own field labels
+      for (const [page, a, b] of [
+        ['File transfers', 'Conflict policy', 'Ask before every transfer'],
+        ['Network', 'Listing timeout', 'Compare timeout'],
+        ['Transfer engine', 'Multipart part size', 'Parts in flight'],
+        ['Logging', 'Save logs to file', 'Log file: levels'],
+        ['Security', 'Secure storage (data at rest)', 'OS keyring unavailable'],
+      ]) {
+        send('\x1b[1;3C'); // Alt+Right turns the page
+        const pg = await waitNext((fr) => tuiHas(fr, a) && tuiHas(fr, b), 'the ' + page + ' page');
+        need(tuiHas(pg, 'turns the pages'), 'a clean page carries the page-turn hint: ' + (pg.lines || []).join(' / ').slice(0, 300));
+      }
+      send('\x1b[1;5C'); // Ctrl+Right wraps Security -> Appearance
+      await waitNext((fr) => tuiHas(fr, 'Glyphs') && tuiHas(fr, 'Auto (locale)') && !tuiHas(fr, 'Secure storage (data at rest)'), 'the wrap back to Appearance');
+      send('\x1b[1;3D'); // Alt+Left -> Security
+      await waitNext((fr) => tuiHas(fr, 'Secure storage (data at rest)'), 'Alt+Left back to Security');
+      send('\x1b[1;5D'); // Ctrl+Left -> Logging
+      await waitNext((fr) => tuiHas(fr, 'Save logs to file') && !tuiHas(fr, 'Secure storage (data at rest)'), 'Ctrl+Left to Logging');
+      send('\x1b[1;3C\x1b[1;3C'); // Alt+Right twice: Logging -> Security -> Appearance
+      await waitNext((fr) => tuiHas(fr, 'Auto (locale)') && !tuiHas(fr, 'Secure storage (data at rest)'), 'back on Appearance');
+      send('\x1b[C\x1b[C'); // Right on the Glyphs choice: Auto -> Unicode -> ASCII (7-bit)
+      const dirty = await waitNext((fr) => tuiHas(fr, 'ASCII (7-bit)') && tuiHas(fr, 'unsaved changes'), 'the staged glyph change');
+      need(!tuiHas(dirty, 'turns the pages'), 'an unsaved draft must replace the page-turn hint with its marker');
+      send('\x1b'); // Esc on a dirty sheet asks first
+      await sleep(60);
+      const ask = await waitNext((fr) => tuiHas(fr, 'Unsaved changes') && tuiHas(fr, 'Discard unsaved changes?'), 'the unsaved-changes confirm');
+      need(tuiFooter(ask, ['Cancel', 'Discard']) && !tuiHas(ask, 'Reset to defaults'), 'the confirm must offer Cancel and Discard — one dialog on the frame, the sheet off it until Cancel');
+      send('\r'); // Enter rides the focused Cancel — the draft stays
+      await waitNext((fr) => !tuiHas(fr, 'Unsaved changes') && tuiHas(fr, 'ASCII (7-bit)') && tuiHas(fr, 'unsaved changes'), 'Cancel keeping the draft');
+      send('\t\t\t'); // Glyphs -> Reset to defaults -> Cancel -> Save (the keys walk off the field onto the footer)
+      await sleep(80);
+      send('\r');
+      const saved = await waitNext((fr) => tuiHas(fr, 'Settings saved') && !tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'beta.bin'), 'the saved sheet closed');
+      const text = (saved.lines || []).join('\n');
+      const foreign = [...new Set((saved.lines || []).flatMap((l) => l.match(/[^\x20-\x7e]/g) || []))]; // per line: the newline that joins the text is not a rune on the frame
+      need(foreign.length === 0, 'the ASCII glyph set must leave no non-ASCII rune on the frame: ' + JSON.stringify(foreign));
+      need(tuiHas(saved, '* Settings saved') && /(^|\s)> docs(\s|$)/.test(text), 'the saved frame must draw the ASCII glyphs: ' + text.slice(0, 300));
+      const prefs = JSON.parse(await readFile(path.join(scfg, 'tuiprefs.json'), 'utf8'));
+      need(prefs.glyphs === 'ascii', 'tuiprefs.json must store the glyph set: ' + JSON.stringify(prefs));
+      send(':settings\r'); // the sheet reads the stored value back, clean
+      const again = await waitNext((fr) => tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'ASCII (7-bit)') && tuiHas(fr, 'turns the pages'), 'the sheet showing the stored glyphs');
+      need(!tuiHas(again, 'unsaved changes'), 'a freshly opened sheet is never dirty');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'beta.bin'), 'the sheet closed');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'F12 / :settings open the sheet, Alt and Ctrl + Left/Right turn all six pages both ways with the wrap, the dirty sheet asks and Cancel keeps the draft, Save applies the ASCII glyph set at once and stores it, the sheet reads it back clean';
+    }, ['tui'], { S3B_CONFIG: scfg });
+  });
+
+  await verify({ id: 'TUI-21', area: 'tui', action: 'Source editor on a local folder: Save refuses the bucket-less S3 page, the Type cycle rebuilds the page with the old verdict gone, the folder drives the name, Save seats the source; :source-remove asks and Cancel keeps it', ds: 'local FS', scenario: ':source-new opens "Add data source" on its S3 page (Cancel, Test, Save); a mouse press on Save with no bucket answers the face\'s own refusal ("Bucket is required — an S3 data source is one bucket") with the bucket focused and the editor kept open; Right ×7 on the Type choice cycles S3 through every remote engine to "Local folder", the page rebuilding with Folder in place of the S3 fields AND the old refusal gone (a verdict belongs to the form it was spoken on); the typed folder path fills the Name by suggestion (its last segment), Save seats the source — the header crumb names it, its listing lands, the marker counts one more unsaved source, "✓ Source saved"; :source-remove asks with the desktop\'s grammar ("Remove source NAME?", "Stored credentials will be deleted.", Cancel focused) where Enter keeps the source and the second ask\'s Tab + Enter removes it from the rail and re-homes the view, :sources lab seating lab by name with the marker back where it started. The remote pages, the folder pickers and the read-only flag are pinned hermetically by TestSourceEditorTypePages, TestSourceEditorFolderPickers and TestRemoveSourceReHomes', face: 'TUI' }, async () => {
+    const NAME = 'tui-world';
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiMarker(fr) > 0, 'the boot listing');
+      const n0 = tuiMarker(boot);
+      send(':source-new\r');
+      const ed = await waitNext((fr) => tuiHas(fr, 'Add data source') && tuiHas(fr, 'Amazon S3 / S3-compatible') && tuiHas(fr, 'Bucket') && tuiHas(fr, 'Endpoint URL'), 'the source editor on its S3 page');
+      need(tuiFooter(ed, ['Cancel', 'Test', 'Save']), 'the editor must offer Cancel, Test and Save');
+      need(tuiBtn(ed, send, 'Save'), 'the Save button must be on the frame');
+      const refused = await waitNext((fr) => tuiHas(fr, 'Bucket is required') && tuiHas(fr, 'Add data source'), 'the no-bucket refusal');
+      need(tuiHas(refused, 'an S3 data source is one bucket'), 'the refusal must name the law');
+      send('\x1b[A'); // Up: the refusal focused Bucket — back to Type
+      await sleep(60);
+      send('\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C'); // Right x7 on the Type choice: S3 -> SFTP -> SCP -> FTP -> FTPS -> WebDAV -> WebDAVS -> Local folder
+      const local = await waitNext((fr) => tuiHas(fr, 'Local folder') && tuiHas(fr, 'Folder') && !tuiHas(fr, 'Endpoint URL') && !tuiHas(fr, 'Bucket is required'), 'the local folder page with the old refusal gone');
+      need(!tuiHas(local, 'Access key ID'), 'the S3 fields must leave with the page');
+      send('\t'); // Type -> Folder
+      await sleep(60);
+      send(world);
+      const typed = await waitNext((fr) => tuiNameRow(fr, 'Name').includes(NAME), 'the folder-driven name suggestion');
+      need(tuiNameRow(typed, 'Folder').includes('tui-world'), 'the folder row must carry the typed path: ' + tuiNameRow(typed, 'Folder'));
+      need(tuiBtn(typed, send, 'Save'), 'the Save button must be on the frame');
+      const saved = await waitNext((fr) => tuiHas(fr, 'Source saved') && (fr.lines[0] || '').includes(NAME) && tuiHas(fr, 'beta.bin') && !tuiHas(fr, 'Add data source'), 'the saved source seated');
+      need(tuiMarker(saved) === n0 + 1, 'the marker must count the new session source (was ' + n0 + '): ' + saved.lines[0]);
+      send(':source-remove\r');
+      const ask = await waitNext((fr) => tuiHas(fr, 'Remove source ' + NAME + '?') && tuiHas(fr, 'Stored credentials will be deleted.'), 'the remove confirm');
+      need(tuiFooter(ask, ['Cancel', 'Remove']), 'the remove confirm must offer Cancel and Remove');
+      send('\r'); // Enter rides the focused Cancel — the source stays
+      await waitNext((fr) => !tuiHas(fr, 'Remove source') && (fr.lines[0] || '').includes(NAME) && tuiHas(fr, 'beta.bin'), 'Cancel keeping the source seated');
+      send(':source-remove\r');
+      await waitNext((fr) => tuiHas(fr, 'Remove source ' + NAME + '?'), 'the remove confirm again');
+      send('\t\r'); // Tab -> Remove
+      await waitNext((fr) => !tuiHas(fr, NAME) && !tuiHas(fr, 'Remove source'), 'the source gone from the rail');
+      // the re-home law: the view follows the nearest live source (sorted
+      // order — not lab) — seat lab by name for the marker read
+      send(':sources lab\r');
+      const back = await waitNext((fr) => tuiHas(fr, 'beta.bin') && (fr.lines[0] || '').includes('lab') && !tuiHas(fr, NAME), 'lab seated by name');
+      need(tuiMarker(back) === n0, 'the marker must count the session sources again (was ' + (n0 + 1) + '): ' + back.lines[0]);
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'the bucket-less S3 page refuses Save by name, the Type cycle rebuilds the page without the old verdict, the folder drives the name, Save seats the local source (+1 marker), the remove confirm\'s Cancel keeps it and Remove drops it (-1, re-homed), :sources NAME seats by name';
+    });
+  });
+
+  await verify({ id: 'TUI-22', area: 'tui', action: 'Source editor on S3 against MinIO: the bucket picker lists the account, Test dials the typed bucket, Save seats a bucket-scoped S3 source, :copy-url presigns the selected row', ds: 'S3 (MinIO)', scenario: 'the editor\'s S3 page takes the connection by keyboard — the name, the endpoint, the region, the keys — and Space flips "Path-style addressing" on; Down on the empty Bucket dials the account (ListBuckets — "N bucket(s) visible") with the list open, typing narrows it and Enter seats the bucket; a mouse press on Test answers the service\'s own verdict "connected — bucket <name> accessible" (a HEAD on the typed bucket), Save seats the source — the header crumb "NAME › s3://bucket", the seeded tui/ folder listed, "✓ Source saved" — and :copy-url on the selected folder row answers "✓ Copied 1 URL" (the presigned address on the clipboard seam); :source-remove drops it and the face re-homes. The masked-secret dial, the Split verb and the account-wide picker are pinned hermetically by TestSourceEditorTestPickAndSave', face: 'TUI' }, async () => {
+    const NAME = 'tui22';
+    // seed: idempotent — TUI-08 usually owns tuis3 and the bucket, a solo
+    // run gets them here; the object is re-seeded every run
+    let r = await cli(['source', 'list'], { cfg, nokeyring: true });
+    if (!r.out.includes('tuis3')) {
+      r = await cli(['source', 'add', 'tuis3', '--type', 's3', '--endpoint', ENDPOINT, '--access-key', KEY, '--secret-key', SECRET, '--bucket', BUCKET], { cfg, nokeyring: true });
+      need(r.code === 0, 'tuis3 add: ' + r.out + r.err);
+      r = await cli(['mb', 's3://' + BUCKET, '--profile', 'tuis3'], { cfg, nokeyring: true });
+      if (r.code !== 0 && !/exist/i.test(r.out + r.err)) need(false, 'mb ' + BUCKET + ': ' + r.out + r.err);
+      const storePath = path.join(cfg, 'profiles.json');
+      const store = JSON.parse(await readFile(storePath, 'utf8'));
+      delete store.sources.find((x) => x.name === 'tuis3').bucket; // ids are generated — key on the name
+      await writeFile(storePath, JSON.stringify(store, null, 2));
+    }
+    const seed = path.join(ART, 'tui-s3-seed.txt');
+    await writeFile(seed, 'tui-s3-seed-payload-42');
+    r = await cli(['cp', seed, 's3://' + BUCKET + '/tui/seed.txt', '--profile', 'tuis3'], { cfg, nokeyring: true, timeout: 60000 });
+    need(r.code === 0, 'seed cp: ' + r.out + r.err);
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      send(':source-new\r');
+      await waitNext((fr) => tuiHas(fr, 'Add data source') && tuiHas(fr, 'Amazon S3 / S3-compatible'), 'the source editor');
+      send(NAME);
+      await waitNext((fr) => tuiNameRow(fr, 'Name').includes(NAME), 'the typed name');
+      send('\t\t'); // Name -> Type -> Bucket
+      await sleep(60);
+      send('\t'); // Bucket -> Endpoint URL
+      await sleep(60);
+      send(ENDPOINT + '\t'); // -> Region
+      send('us-east-1\t'); // -> Access key ID
+      send(KEY + '\t'); // -> Secret access key
+      await waitNext((fr) => tuiHas(fr, ENDPOINT) && tuiHas(fr, KEY), 'the typed connection');
+      send(SECRET + '\t'); // -> Session token (the secret is masked on the frame)
+      await sleep(60);
+      send('\t'); // -> Path-style addressing
+      await sleep(60);
+      send(' '); // Space flips it on
+      const flipped = await waitNext((fr) => tuiNameRow(fr, 'Path-style addressing').includes('[x]'), 'the path-style toggle on');
+      need(tuiNameRow(flipped, 'Path-style addressing').includes('on'), 'the toggle must read on: ' + tuiNameRow(flipped, 'Path-style addressing'));
+      send('\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A'); // Up x6: back to Bucket
+      await sleep(60);
+      send('\x1b[B'); // Down on the empty Bucket dials the account's bucket list
+      await waitNext((fr) => tuiHas(fr, 'bucket(s) visible'), 'the account\'s bucket list', 20000);
+      send(BUCKET); // the open list filters as it is typed
+      await sleep(120);
+      send('\r'); // Enter seats the first match and closes the list
+      // while the list is open the field shows the typed query and the
+      // list its own row — two lines carry the name; seated, one does
+      const picked = await waitNext((fr) => (fr.lines || []).filter((l) => l.includes(BUCKET)).length === 1 && tuiNameRow(fr, 'Bucket').includes(BUCKET), 'the bucket seated from the list');
+      need(tuiBtn(picked, send, 'Test'), 'the Test button must be on the frame');
+      const tested = await waitNext((fr) => new RegExp('connected . bucket ' + BUCKET + ' accessible').test((fr.lines || []).join('\n')), 'the test verdict', 20000);
+      need(tuiBtn(tested, send, 'Save'), 'the Save button must be on the frame');
+      // the listing lands with the toast or a frame after it: both in one predicate
+      const saved = await waitNext((fr) => tuiHas(fr, 'Source saved') && !tuiHas(fr, 'Add data source') && (fr.lines[0] || '').includes(NAME) && new RegExp('s3://' + BUCKET + '(\\s|$)').test(fr.lines[0] || '') && (fr.lines || []).some((l) => /▸ tui( |$)/.test(l)), 'the saved S3 source seated with its listing', 20000);
+      need(saved.w === 100 && saved.h === 24, 'geometry ' + saved.w + 'x' + saved.h + ' != 100x24');
+      send(':copy-url\r');
+      await waitNext((fr) => tuiHas(fr, 'Copied 1 URL'), 'the copied presigned address');
+      send(':source-remove\r');
+      await waitNext((fr) => tuiHas(fr, 'Remove source ' + NAME + '?'), 'the remove confirm');
+      send('\t\r'); // Tab -> Remove
+      await waitNext((fr) => !tuiHas(fr, NAME) && !tuiHas(fr, 'Remove source'), 'the source gone from the rail');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'the S3 page takes the connection by keyboard, the bucket picker lists the account and seats the typed bucket, Test speaks the service\'s HEAD verdict, Save seats the bucket-scoped source with its listing, :copy-url presigns the selected row, the remove drops it';
+    });
+  });
+
+  await verify({ id: 'TUI-23', area: 'tui', action: 'Profile file: :profile-new over session sources refuses by the service\'s own message, :profile-save-as moves the session into an encrypted file, :profile-open unlocks it, :profile-close returns to local sources', ds: 'local FS', scenario: 'with the imported sources session-only, :profile-new (Name / Password / Repeat password — a mistyped password would lock every source away) submits through Create and the SERVICE refuses — "N unsaved session source(s) exist — save them first (Save profile file as…) or close the session", the count matching the header marker, wrapped under the form that stays open with its typed values; Esc leaves it untouched; :profile-save-as (the config folder\'s profile.s3bprofile, an optional new password) refuses an empty password with the face\'s own message before the service moves anything, then Save moves every session source into the encrypted file — "✓ Profile file saved: profile.s3bprofile", the marker "profile: profile", no unsaved-source marker left, and :q exits clean with no guard; a second boot\'s :profile-open unlocks the file with the password (the sources list again under "profile: profile") and :profile-close returns to the local sources — the rail empties, "✓ Profile file closed — back to local sources", :q exits clean. The dirty-container confirm, the wrong-password leg and the picker are pinned hermetically by TestProfileFileSessionSources and TestProfileFileNewSaveAsAndPicker', face: 'TUI' }, async () => {
+    const file = path.join(cfg, 'profile.s3bprofile');
+    await rm(file, { force: true });
+    // A — the session sources become the file
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiMarker(fr) > 0, 'the boot listing');
+      const n = tuiMarker(boot);
+      send(':profile-new\r');
+      const np = await waitNext((fr) => tuiHas(fr, 'New profile file') && tuiHas(fr, 'Repeat password'), 'the new-profile form');
+      need(tuiNameRow(np, 'Name').includes('work') && tuiFooter(np, ['Cancel', 'Create']), 'the new-profile form must carry its default name and its buttons: ' + (np.lines || []).join(' / ').slice(0, 300));
+      send('\r'); // Name -> Password
+      await sleep(60);
+      send('pw-for-tui23\r'); // Password -> Repeat password
+      await sleep(60);
+      send('pw-for-tui23\r'); // Repeat password -> Create (Enter off the last field submits)
+      const refused = await waitNext((fr) => tuiHas(fr, 'save them first') && tuiHas(fr, 'or close the session') && tuiHas(fr, 'New profile file'), 'the service\'s refusal over the session sources', 15000);
+      need((refused.lines || []).some((l) => l.includes(n + ' unsaved session source(s) exist')), 'the refusal must count the session sources (' + n + '): ' + (refused.lines || []).join(' / ').slice(0, 300));
+      send('\x1b'); // Esc leaves the form — the session untouched
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'New profile file') && tuiHas(fr, 'beta.bin'), 'the form closed');
+      send(':profile-save-as\r');
+      const sas = await waitNext((fr) => tuiHas(fr, 'Save profile file as') && tuiHas(fr, 'profile.s3bprofile') && tuiHas(fr, 'New password'), 'the save-as form');
+      need(tuiFooter(sas, ['Cancel', 'Save']) && (sas.lines || []).some((l) => l.includes('profile.s3bprofile')), 'the save-as form must default to the config folder\'s file: ' + (sas.lines || []).join(' / ').slice(0, 300));
+      send('\r'); // Path -> New password
+      await sleep(60);
+      send('\r'); // Save with an empty password — the face's own refusal
+      const pw = await waitNext((fr) => tuiHas(fr, 'a password is required to encrypt the profile file'), 'the empty-password refusal');
+      need(tuiHas(pw, 'Save profile file as') && !tuiHas(pw, 'Profile file saved'), 'the form must stay under its refusal');
+      send('hunter2\r'); // the password, Enter -> Save
+      const saved = await waitNext((fr) => tuiHas(fr, 'Profile file saved: profile.s3bprofile') && (fr.lines[0] || '').includes('profile: profile') && tuiHas(fr, 'beta.bin'), 'the saved profile file', 15000);
+      need(tuiMarker(saved) === -1, 'an open profile file carries no unsaved-source marker: ' + saved.lines[0]);
+      await sleep(500); // the dial's re-list settles before the exit
+      send(':q\r'); // a saved session quits clean — no guard
+      const code = await waitForExit();
+      need(code === 0, ':q on a saved session must exit 0 without the guard, got ' + code);
+    });
+    need((await readFile(file)).length > 0, 'the profile file must exist on disk');
+    // B — open the file, close it
+    await tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await waitNext((fr) => tuiHas(fr, 'No sources yet'), 'the empty-rail greeting', 15000);
+      send(':profile-open\r');
+      const op = await waitNext((fr) => tuiHas(fr, 'Open profile file') && tuiHas(fr, 'profile.s3bprofile') && tuiHas(fr, 'Password'), 'the open form');
+      need(tuiFooter(op, ['Cancel', 'Open']), 'the open form must offer Cancel and Open');
+      send('\r'); // Path -> Password
+      await sleep(60);
+      send('hunter2\r'); // the password, Enter -> Open
+      const opened = await waitNext((fr) => tuiHas(fr, 'Opened: profile.s3bprofile') && tuiHas(fr, 'beta.bin') && (fr.lines[0] || '').includes('profile: profile'), 'the opened profile file', 15000);
+      need(!tuiHas(opened, 'unsaved source'), 'an opened file carries no unsaved-source marker: ' + opened.lines[0]);
+      send(':profile-close\r');
+      await waitNext((fr) => tuiHas(fr, 'Profile file closed') && tuiHas(fr, 'back to local sources') && !tuiHas(fr, 'beta.bin'), 'the closed profile file');
+      send(':q\r');
+      const code = await waitForExit();
+      need(code === 0, ':q after the close must exit 0, got ' + code);
+    });
+    return ':profile-new refuses over session sources by the service\'s counted message, :profile-save-as needs a password and moves the session into the encrypted file (marker "profile: profile", clean exit), :profile-open unlocks it, :profile-close returns to the local sources';
+  });
+
+  await verify({ id: 'TUI-24', area: 'tui', action: 'About / License window (:about, :license) and Clear All (:clear): three pages, Copy URL, the recorded acceptance; Clear All closes every drawer and re-seats the first source', ds: 'local FS', scenario: ':about opens the desktop\'s License window on About s3b — the product, the version, the publisher MikkoP88, the license, the project address — with Close focused; Tab + Enter rides Copy URL ("Copied: <project address>"), Alt+Right turns to License (the copyright, where the full text ships, the recorded acceptance "Accepted <time> on the terminal face") where Enter copies the license text\'s address, Alt+Right again to Third-party components (the NOTICE inventory), Esc closes; :license opens on the License page directly; Ctrl+L opens the event log drawer and :clear asks the desktop\'s danger confirm ("Clear All" — running transfers keep running; saved settings and sources are kept; the drawer leaves the frame for it — one dialog on the frame), Enter rides Cancel and the workspace stays with its drawer, Tab + Enter clears it — every drawer closed, the toast replaced by "Workspace cleared", the first source re-seated exactly as boot seats it. The fold under the arrow keys, the tab click and the marks/filter/clipboard reset are pinned hermetically by TestAboutWindowMirrorsTheDesktop and TestClearAllResetsTheWorkspace', face: 'TUI' }, async () => {
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      send(':about\r');
+      const about = await waitNext((fr) => tuiHas(fr, 'About s3b') && tuiHas(fr, 'v' + VERSION) && tuiHas(fr, 'MikkoP88') && tuiHas(fr, 'PolyForm Internal Use License 1.0.0'), 'the About page');
+      need(tuiHas(about, 'https://github.com/MikkoP88/s3-bucket-browser') && tuiFooter(about, ['Copy URL', 'Close']) && tuiHas(about, 'Third-party components') && tuiHas(about, 'License'), 'the About page must carry the project address, its buttons and its tabs: ' + (about.lines || []).join(' / ').slice(0, 300));
+      send('\t\r'); // Tab: Close -> Copy URL (the wrap), Enter copies
+      await waitNext((fr) => tuiHas(fr, 'Copied: https://github.com/MikkoP88/s3-bucket-browser'), 'the copied project address');
+      send('\x1b[1;3C'); // Alt+Right -> License
+      await waitNext((fr) => tuiHas(fr, 'Copyright (c) 2026 Mikko Pesonen (MikkoP88).') && tuiHas(fr, 'https://polyformproject.org/licenses/internal-use/1.0.0.txt') && tuiHas(fr, 'Accepted 2026-01-01T00:00:00Z on the terminal face'), 'the License page with the recorded acceptance');
+      send('\r'); // the keys stayed on Copy URL
+      await waitNext((fr) => tuiHas(fr, 'Copied: https://polyformproject.org/licenses/internal-use/1.0.0.txt'), 'the copied license address');
+      send('\x1b[1;3C'); // Alt+Right -> Third-party components
+      await waitNext((fr) => tuiHas(fr, 'NOTICE') && tuiHas(fr, 'SBOM') && !tuiHas(fr, 'MikkoP88'), 'the Third-party components page');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Copy URL') && tuiHas(fr, 'beta.bin'), 'the window closed');
+      send(':license\r'); // the verb opens on the License page directly
+      await waitNext((fr) => tuiHas(fr, 'Copy URL') && tuiHas(fr, 'Accepted 2026-01-01T00:00:00Z on the terminal face'), ':license opens on the License page');
+      send('\x1b');
+      await sleep(60);
+      await waitNext((fr) => !tuiHas(fr, 'Copy URL'), 'the window closed');
+      send('\x0c'); // Ctrl+L opens the log drawer — workspace state Clear All closes
+      await waitNext((fr) => tuiHas(fr, 'Event log'), 'the drawer open');
+      send(':clear\r');
+      const ask = await waitNext((fr) => tuiHas(fr, 'Clear All') && tuiHas(fr, 'Reset the workspace to a freshly opened state?') && tuiHas(fr, 'Running transfers keep running'), 'the Clear All confirm');
+      need(tuiFooter(ask, ['Cancel', 'Clear']), 'Clear All must offer Cancel and Clear');
+      send('\r'); // Enter rides the focused Cancel — the workspace stays
+      await waitNext((fr) => !tuiHas(fr, 'Reset the workspace') && tuiHas(fr, 'Event log'), 'Cancel keeping the workspace');
+      send(':clear\r');
+      await waitNext((fr) => tuiHas(fr, 'Reset the workspace to a freshly opened state?'), 'the Clear All confirm again');
+      send('\t\r'); // Tab -> Clear
+      const cleared = await waitNext((fr) => tuiHas(fr, 'Workspace cleared') && !tuiHas(fr, 'Event log') && tuiHas(fr, 'beta.bin') && (fr.lines[0] || '').includes('lab'), 'the cleared workspace');
+      need(cleared.w === 100 && cleared.h === 24, 'geometry ' + cleared.w + 'x' + cleared.h + ' != 100x24');
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return ':about\'s three pages turn under Alt + Left/Right, Copy URL answers the page\'s address, :license opens on its page with the recorded acceptance, :clear asks while the drawer is open (one dialog on the frame), Cancel keeps the drawer and Clear closes every drawer and re-seats lab';
     });
   });
 }

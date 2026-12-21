@@ -35,6 +35,7 @@ type FakeS3 struct {
 	Etags           map[string]map[string]string // bucket → key → etag (content-derived)
 	Deleted         []string
 	AdminOps        []string // admin subresource calls that landed, in order
+	Created         []string // buckets CreateBucket (PUT /bucket) registered, in order
 	SawChecksumMode bool     // some GET asked for response checksums
 	// faults injects transient failures: "PUT bucket/key", "GET bucket/key",
 	// "HEAD bucket/key", "LIST bucket/prefix" → how many requests to fail
@@ -116,6 +117,15 @@ func (f *FakeS3) DeletedKeys() []string {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	return slices.Clone(f.Deleted)
+}
+
+// HasBucket reports whether the bucket is registered (seeded or created
+// through CreateBucket).
+func (f *FakeS3) HasBucket(bucket string) bool {
+	f.Mu.Lock()
+	defer f.Mu.Unlock()
+	_, ok := f.Objects[bucket]
+	return ok
 }
 
 // checksumModeSeen reports whether any object GET asked for response
@@ -203,6 +213,17 @@ func (f *FakeS3) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.headObject(w, bucket, key)
+	case r.Method == http.MethodPut && key == "" && bucket != "" && adminSubresource(r) == "":
+		// PUT /bucket (no key, no subresource) is CreateBucket: the bucket
+		// registers empty. A subresource on the same shape is an admin
+		// verb (PUT /bucket?versioning=) and belongs to the admin case.
+		f.Mu.Lock()
+		if f.Objects[bucket] == nil {
+			f.Objects[bucket] = map[string]string{}
+		}
+		f.Created = append(f.Created, bucket)
+		f.Mu.Unlock()
+		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodPut && r.Header.Get("x-amz-copy-source") != "":
 		f.copyObject(w, r, bucket, key)
 	case (r.Method == http.MethodPut || r.Method == http.MethodDelete) && adminSubresource(r) != "":

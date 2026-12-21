@@ -306,17 +306,19 @@ func spawnCallsIn(t *testing.T, fset *token.FileSet, path string) []string {
 // TestTUIImportsOnlyAPIAndInternal pins the face's own import graph:
 // internal/tui reaches the engine through pkg/api and internal/* only
 // — never pkg/core directly (that path bypasses every safety law the
-// GUI gets from the service layer). The two core packages that remain
+// GUI gets from the service layer). The three core packages that remain
 // are type carriers whose structs cross the service boundary
-// (listing.Entry, profile.Source/profile.Profile): the face names the
-// types, the service runs the engine. profile.Load — the one engine
-// entry point a carrier exposes that the face still needs — has a
+// (listing.Entry, profile.Source/profile.Profile, appsettings.Tuning and
+// appsettings.TUIPrefs — the Settings dialog's snapshots): the face
+// names the types, the service runs the engine. profile.Load — the one
+// engine entry point a carrier exposes that the face still needs — has a
 // single seat, legacy.go's read-only import of the CLI-era store.
 func TestTUIImportsOnlyAPIAndInternal(t *testing.T) {
 	out := goList(t, nil, "-f", `{{join .Imports "\n"}}`, "./internal/tui")
 	typeCarriers := map[string]bool{
-		modulePath + "/pkg/core/listing": true,
-		modulePath + "/pkg/core/profile": true,
+		modulePath + "/pkg/core/listing":     true,
+		modulePath + "/pkg/core/profile":     true,
+		modulePath + "/pkg/core/appsettings": true,
 	}
 	var bad []string
 	for imp := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
@@ -332,7 +334,7 @@ func TestTUIImportsOnlyAPIAndInternal(t *testing.T) {
 		}
 	}
 	for _, b := range bad {
-		t.Errorf("internal/tui imports %s — only pkg/api, internal/* and the listing/profile type carriers are allowed", b)
+		t.Errorf("internal/tui imports %s — only pkg/api, internal/* and the listing/profile/appsettings type carriers are allowed", b)
 	}
 
 	// profile.Load's one seat: legacy.go. Every other engine call into

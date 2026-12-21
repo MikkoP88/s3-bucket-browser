@@ -434,6 +434,49 @@ func TestTextInputClick(t *testing.T) {
 	}
 }
 
+// An overflowing input is a window on its value: the caret — and so the
+// rune being typed — must stay inside it at either edge, a value that
+// fits shows from its head, and a click maps through the window.
+func TestTextInputOverflowFollowsCaret(t *testing.T) {
+	ti := &TextInput{Focused: true}
+	ti.SetRect(0, 0, 10, 1)
+	painted := func() string {
+		s := NewScreen(10, 1, &bytes.Buffer{})
+		ti.Draw(s)
+		return s.PlainLines()[0]
+	}
+	for _, r := range "abcdefghijkl" {
+		ti.HandleKey(KeyEvent{Key: KeyRune, Rune: r})
+	}
+	if got := painted(); got != "defghijkl" { // the tail: the caret past the end takes the last cell
+		t.Fatalf("overflow must follow the caret, painted %q", got)
+	}
+	ti.HandleKey(KeyEvent{Key: KeyHome})
+	if got := painted(); got != "abcdefghij" { // Home pulls the window back to the head
+		t.Fatalf("caret at the start must show the head, painted %q", got)
+	}
+	ti.HandleMouse(MouseEvent{X: 5, Y: 0, Button: ButtonLeft, Type: MousePress})
+	if ti.cur != 5 {
+		t.Fatalf("click through the window maps to rune 5, got %d", ti.cur)
+	}
+	if got := painted(); got != "abcdefghij" {
+		t.Fatalf("a caret inside the window keeps the window, painted %q", got)
+	}
+	ti.HandleKey(KeyEvent{Key: KeyEnd})
+	ti.HandleKey(KeyEvent{Key: KeyRune, Rune: 'm'})
+	if got := painted(); got != "efghijklm" {
+		t.Fatalf("typing at the end scrolls the window one cell, painted %q", got)
+	}
+	ti.SetValue("ab") // a short value after a long one: the head again, never a blank window
+	if got := painted(); got != "ab" {
+		t.Fatalf("a value that fits shows from its head, painted %q", got)
+	}
+	ti.SetValue("0123456789") // exactly the width: the caret past the end needs a cell
+	if got := painted(); got != "123456789" {
+		t.Fatalf("a value exactly the width scrolls one cell for its caret, painted %q", got)
+	}
+}
+
 func TestDialogKeysAndButtons(t *testing.T) {
 	d := &Dialog{Title: "Confirm", Width: 40, Height: 10}
 	d.SetRect(0, 0, 40, 10)

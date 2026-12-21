@@ -47,6 +47,7 @@ var instantCalls = map[string]string{
 	"CancelTransfer":         "by-id cancel of a registered job",
 	"CancelTask":             "by-id cancel of a job, task, search or listing stream",
 	"ClearFinishedTasks":     "prunes both registries",
+	"GetProfileFileState":    "in-memory profile-file snapshot under its mutex — no file is touched",
 }
 
 // The worker roads and the position of the argument that carries the

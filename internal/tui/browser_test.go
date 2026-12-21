@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/MikkoP88/s3-bucket-browser/internal/apitest"
+	"github.com/MikkoP88/s3-bucket-browser/internal/provenance"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/api"
+	"github.com/MikkoP88/s3-bucket-browser/pkg/core/appsettings"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/listing"
 	"github.com/MikkoP88/s3-bucket-browser/pkg/core/profile"
 )
@@ -29,13 +31,21 @@ import (
 // testEnvAt points the profile store at cfg (S3B_CONFIG), keeps the OS
 // keyring out of every test (S3B_NO_KEYRING), seats the pipe geometry,
 // and pins the UTF-8 glyph set so frame assertions never ride the host's
-// locale (S3B_TUI_ASCII still wins — its own test says so).
+// locale (S3B_TUI_ASCII still wins — its own test says so). The test
+// installation has already accepted the license — a fresh one boots
+// behind the first-launch gate, and license_test.go walks that road on
+// its own.
 func testEnvAt(t *testing.T, cfg string) {
 	t.Helper()
 	t.Setenv("S3B_CONFIG", cfg)
 	t.Setenv("S3B_NO_KEYRING", "1")
 	t.Setenv("S3B_TUI_SIZE", "100x24")
 	t.Setenv("S3B_TUI_UTF8", "1")
+	rec := appsettings.LicenseAcceptance{Accepted: true, License: provenance.LicenseName, Version: provenance.LicenseVersion,
+		AcceptedAt: "2026-12-21T00:00:00Z", AcceptedBy: "test", Face: "tui"}
+	if err := appsettings.SaveLicense(rec); err != nil {
+		t.Fatalf("seed the license acceptance: %v", err)
+	}
 }
 
 // testEnv is testEnvAt over a throwaway config dir.
@@ -1441,5 +1451,26 @@ func TestTransferConflictPolicy(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(root, "pair", "b.txt")); string(data) != "NEW-b.txt" {
 		t.Fatalf("the overwrite row must be replaced, got %q", data)
+	}
+}
+
+// A toast's time box ends on the tick — and the frame must follow it: an
+// idle face redraws when the status line drops the toast (a cleared toast
+// with no repaint would linger until the next key).
+func TestToastExpiryRepaints(t *testing.T) {
+	app, b, _, _ := newLocalBrowser(t)
+	pumpEvents(t, app)
+	b.flash("a note", true)
+	b.toastT = time.Now().Add(-toastTTL - time.Second)
+	app.dirty = false
+	b.onMsg(AppMsg{Kind: MsgTick})
+	if b.toast != "" || !app.dirty {
+		t.Fatalf("the expired toast must clear and mark the frame dirty: toast=%q dirty=%v", b.toast, app.dirty)
+	}
+	b.flash("another", false)
+	app.dirty = false
+	b.onMsg(AppMsg{Kind: MsgTick}) // a live toast: nothing to repaint for
+	if b.toast != "another" || app.dirty {
+		t.Fatalf("a live toast must neither clear nor repaint: toast=%q dirty=%v", b.toast, app.dirty)
 	}
 }

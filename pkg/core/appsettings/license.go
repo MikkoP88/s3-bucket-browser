@@ -22,7 +22,7 @@ import (
 // means "not accepted" — a missing or torn file must re-ask, never
 // unlock. AcceptedAt is RFC 3339 UTC; AcceptedBy is the OS user that
 // clicked or typed the acceptance; Face records which side of the app
-// recorded it (gui or cli).
+// recorded it (gui, tui, or cli until the command set's retirement).
 type LicenseAcceptance struct {
 	Accepted   bool   `json:"accepted"`
 	License    string `json:"license,omitempty"`
