@@ -177,15 +177,15 @@ func waitToast(t *testing.T, app *App, b *Browser, sub string) string {
 	return ""
 }
 
-// waitReady polls the Delete dialog until its count landed (or failed):
-// Delete is unarmed until then, so every armed leg waits for it.
-func waitReady(t *testing.T, app *App) *deleteAsk {
+// waitReady polls the Delete Window until its count landed (or failed):
+// the verb's button is unarmed until then, so every armed leg waits for it.
+func waitReady(t *testing.T, app *App) *delAsk {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		pumpEvents(t, app)
 		if m := app.TopModal(); m != nil {
-			if ask, ok := m.Data.(*deleteAsk); ok && (ask.ready || ask.err != "") {
+			if ask, ok := m.Data.(*delAsk); ok && (ask.ready || ask.err != "") {
 				return ask
 			}
 		}
@@ -505,32 +505,33 @@ func TestBrowserLiveLocalFS(t *testing.T) {
 	walkTo(t, app, b, "renamed.txt")
 	app.handle(KeyEvent{Key: KeyDelete})
 	if m := app.TopModal(); m == nil || m.Title != "Delete" {
-		t.Fatalf("Del must open the confirm dialog, got %+v", app.TopModal())
+		t.Fatalf("Del must open the Delete Window, got %+v", app.TopModal())
 	}
 	lines = draw(t, app, b)
-	if FindText(lines, "Delete 1 item?") < 0 || FindText(lines, "renamed.txt") < 0 {
-		t.Fatalf("delete dialog must name its victim: %q", lines)
+	if FindText(lines, "Counting") < 0 || FindText(lines, "lab:/renamed.txt") < 0 {
+		t.Fatalf("the Delete Window must name its victim while it counts: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyEnter}) // focused button is Cancel
 	if app.TopModal() != nil {
-		t.Fatal("Cancel must close the dialog")
+		t.Fatal("Cancel must close the window while it counts")
 	}
-	pumpEvents(t, app)
+	pumpEvents(t, app) // the late count lands nowhere
 	waitRows(t, app, b, 5)
 	if _, err := os.Stat(filepath.Join(root, "renamed.txt")); err != nil {
 		t.Fatalf("Cancel must leave the file on disk: %v", err)
 	}
 	app.handle(KeyEvent{Key: KeyDelete})
 	ask := waitReady(t, app)
-	if ask.escalate || !strings.Contains(ask.preview, "1 file, 0 folders") {
-		t.Fatalf("a single file must arm without escalation, got %+v", ask)
+	if ask.typed || ask.l2 || len(ask.modes) != 0 || strings.Join(ask.stats, " ") != "1 object(s) "+string(glSep)+" 12 B" {
+		t.Fatalf("a single file must arm without the typed word, got %+v", ask)
 	}
-	if FindText(draw(t, app, b), "1 file, 0 folders") < 0 {
-		t.Fatal("the armed dialog must show the counted preview")
+	lines = draw(t, app, b)
+	if FindText(lines, "1 object(s)") < 0 || FindText(lines, "no trash or versions") < 0 {
+		t.Fatalf("the armed window must show the counted stats and the no-history note: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
 	app.handle(KeyEvent{Key: KeyEnter})
-	if got := waitToast(t, app, b, "deleted"); !b.toastOk {
+	if got := waitToast(t, app, b, "Deleted 1 item"); !b.toastOk {
 		t.Fatalf("delete must toast success, got %q ok=%v", got, b.toastOk)
 	}
 	waitRows(t, app, b, 4)
@@ -1144,12 +1145,12 @@ func TestMarkSurvivalLaw(t *testing.T) {
 	}
 	app.handle(KeyEvent{Key: KeyDelete})
 	ask := waitReady(t, app)
-	if len(ask.ents) != 1 || ask.ents[0].Name != "gamma.md" {
-		t.Fatalf("Del must name the selected row, got %+v", ask.ents)
+	if len(ask.keys) != 1 || !strings.HasSuffix(ask.keys[0], "gamma.md") || !strings.HasSuffix(ask.target, "gamma.md") {
+		t.Fatalf("Del must name the selected row, got %+v", ask)
 	}
 	app.handle(KeyEvent{Key: KeyEsc})
 	if app.TopModal() != nil {
-		t.Fatal("Esc must close the dialog")
+		t.Fatal("Esc must close the window")
 	}
 }
 
@@ -1233,11 +1234,12 @@ func TestLegacyImport(t *testing.T) {
 	}
 }
 
-// TestDeleteCountThenAct pins the delete dialog's ladder on real S3
-// wire: Delete stays unarmed until the service's count lands (no count,
-// no delete), the armed dialog shows what would go, and above the force
-// threshold the act needs the typed "delete" (L2) — the GUI's law, one
-// implementation.
+// TestDeleteCountThenAct pins the Delete Window's ladder on real S3 wire:
+// Delete stays unarmed until the service's count lands (no count, no
+// delete), the armed window shows what would go, and above the force
+// threshold the act needs the typed "delete" — the service's own L2 name
+// (typed confirmation (force) required), demanded by the terminal face
+// whatever the typing switch says — with the walk total legible as a count.
 func TestDeleteCountThenAct(t *testing.T) {
 	fake := apitest.NewFakeS3("bkt")
 	fake.Seed("bkt", "small.txt", "s")
@@ -1253,53 +1255,65 @@ func TestDeleteCountThenAct(t *testing.T) {
 	// Unarmed: Enter on Delete before the count lands is a no-op.
 	walkTo(t, app, b, "small.txt")
 	app.handle(KeyEvent{Key: KeyDelete})
-	if lines := draw(t, app, b); FindText(lines, "Counting") < 0 {
-		t.Fatalf("the dialog must say it is counting until the preview lands: %q", lines)
+	if lines := draw(t, app, b); FindText(lines, "Counting") < 0 || FindText(lines, "s3://bkt/small.txt") < 0 {
+		t.Fatalf("the window must name its victim and say it counts until the preview lands: %q", lines)
 	}
 	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
 	app.handle(KeyEvent{Key: KeyEnter})
 	if app.TopModal() == nil {
-		t.Fatal("an unarmed Delete must not close the dialog")
+		t.Fatal("an unarmed Delete must not close the window")
 	}
 	if len(fake.Keys("bkt")) != 52 {
 		t.Fatalf("an unarmed Delete must delete nothing, got %d keys", len(fake.Keys("bkt")))
 	}
 	ask := waitReady(t, app)
-	if ask.escalate || !strings.Contains(ask.preview, "1 item "+glSep+" 1 object, 0 folders") {
-		t.Fatalf("a single object must arm without escalation, got %+v", ask)
+	if ask.typed || ask.l2 || len(ask.modes) != 0 || strings.Join(ask.stats, " ") != "1 object(s) "+string(glSep)+" 1 B" {
+		t.Fatalf("a single object must arm without the typed word, got %+v", ask)
 	}
 	app.handle(KeyEvent{Key: KeyEnter}) // focus still on Delete
-	waitToast(t, app, b, "deleted")
+	waitToast(t, app, b, "Deleted 1 object")
 	waitRows(t, app, b, 1)
 	if keys := fake.Keys("bkt"); len(keys) != 51 || keys[0] != "many/f00.txt" {
 		t.Fatalf("the small delete must remove exactly small.txt, got %d keys", len(keys))
 	}
 
-	// L2: 51 objects behind one folder — the typed escalation.
+	// L2: 51 objects behind one folder — the typed escalation, the walk
+	// total read as a count.
 	walkTo(t, app, b, "many")
 	app.handle(KeyEvent{Key: KeyDelete})
 	ask = waitReady(t, app)
-	if !ask.escalate || !strings.Contains(ask.preview, "51 items "+glSep+" 0 objects, 1 folder") {
+	if !ask.l2 || !ask.typed || ask.word != "delete" ||
+		strings.Join(ask.stats, " ") != "1 folder(s) "+string(glSep)+" 51 object(s) in all "+string(glSep)+" 51 B" {
 		t.Fatalf("a 51-object folder must demand the typed escalation, got %+v", ask)
 	}
 	lines := draw(t, app, b)
-	if FindText(lines, `Type "delete" to confirm:`) < 0 || FindText(lines, "51 items") < 0 {
-		t.Fatalf("the escalated dialog must show its counts and the typed demand: %q", lines)
+	if FindText(lines, `Type "delete" to confirm:`) < 0 || FindText(lines, "51 object(s) in all") < 0 {
+		t.Fatalf("the escalated window must show its counts and the typed demand: %q", lines)
 	}
-	app.handle(KeyEvent{Key: KeyTab}) // focus → Delete
+	// The landed facts seat the keys on the typed input; Backtab walks them
+	// to Delete, whose Enter refuses while the word is missing.
+	if ask.cur != len(ask.modes) || ask.dlg.focusBtn != -1 {
+		t.Fatalf("the typed input must take the keys when the facts land, got cur=%d focusBtn=%d", ask.cur, ask.dlg.focusBtn)
+	}
+	app.handle(KeyEvent{Key: KeyBacktab})
+	if ask.cur != -1 || ask.dlg.focusBtn != 1 {
+		t.Fatalf("Backtab off the input must seat Delete, got cur=%d focusBtn=%d", ask.cur, ask.dlg.focusBtn)
+	}
 	app.handle(KeyEvent{Key: KeyEnter})
 	if app.TopModal() == nil || len(fake.Keys("bkt")) != 51 {
-		t.Fatal("Delete without the typed word must refuse and keep the dialog")
+		t.Fatal("Delete without the typed word must refuse and keep the window")
 	}
-	typeKeys(t, app, "dele") // routed into the dialog's input
+	typeKeys(t, app, "dele") // the word routes into the input from a button too
 	app.handle(KeyEvent{Key: KeyEnter})
 	if app.TopModal() == nil || len(fake.Keys("bkt")) != 51 {
 		t.Fatal("a partial word must refuse too")
 	}
 	typeKeys(t, app, "te")
 	app.handle(KeyEvent{Key: KeyEnter})
-	waitToast(t, app, b, "deleted")
 	waitRows(t, app, b, 0)
+	if !b.toastOk || !strings.Contains(b.toast, "Deleted 52 object") {
+		t.Fatalf("the typed L2 must toast the folder's count, got %q ok=%v", b.toast, b.toastOk)
+	}
 	if keys := fake.Keys("bkt"); len(keys) != 0 {
 		t.Fatalf("the typed L2 must delete the folder's 51 objects, got %d left", len(keys))
 	}
@@ -1310,7 +1324,7 @@ func TestDeleteCountThenAct(t *testing.T) {
 		t.Fatalf("both deletes must ride the wire (53 keys), got %d: %v", len(del), del)
 	}
 
-	// The count-phase cancel: Esc while counting closes the dialog and
+	// The count-phase cancel: Esc while counting closes the window and
 	// the late verdict lands nowhere.
 	fake.Seed("bkt", "late.txt", "l")
 	app.handle(KeyEvent{Key: KeyF5})
@@ -1318,11 +1332,11 @@ func TestDeleteCountThenAct(t *testing.T) {
 	app.handle(KeyEvent{Key: KeyDelete})
 	app.handle(KeyEvent{Key: KeyEsc})
 	if app.TopModal() != nil {
-		t.Fatal("Esc must cancel the dialog while it counts")
+		t.Fatal("Esc must cancel the window while it counts")
 	}
 	pumpEvents(t, app)
 	if len(fake.Keys("bkt")) != 1 {
-		t.Fatal("a canceled dialog must never delete")
+		t.Fatal("a canceled window must never delete")
 	}
 }
 

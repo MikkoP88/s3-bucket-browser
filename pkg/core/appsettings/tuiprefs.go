@@ -26,10 +26,15 @@ import (
 //	          takes instead of the question (never a pre-check either)
 //	Glyphs   "" = auto (the locale decides), "utf8" = the Unicode set,
 //	          "ascii" = the 7-bit set
+//	DelTyped false = the Delete Window demands its typed word only where
+//	          the count escalated or the verb names it (the desktop's L2
+//	          law); true = the desktop's "Require typing delete" setting —
+//	          every delete confirmation types the word
 type TUIPrefs struct {
 	Lang     string `json:"lang,omitempty"`
 	Conflict string `json:"conflict,omitempty"`
 	Glyphs   string `json:"glyphs,omitempty"`
+	DelTyped bool   `json:"delTyped,omitempty"`
 }
 
 // The values Conflict and Glyphs may take ("" and the ask/auto defaults

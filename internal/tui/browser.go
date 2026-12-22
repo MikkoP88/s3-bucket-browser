@@ -239,26 +239,6 @@ type listResult struct {
 	err     error
 }
 
-// deleteAsk is the delete dialog's payload: the victims, the preview
-// that is counted off-loop, and — above the force threshold — the typed
-// confirmation the Delete button demands. Written on the loop goroutine
-// only (the count phase hands its verdict over goValue's channel).
-type deleteAsk struct {
-	ents     []listing.Entry
-	preview  string // the counts line ("" until the preview lands)
-	err      string // the preview failed: nothing can be deleted
-	escalate bool   // L2: the typed "delete" is required
-	ready    bool   // the count landed — Delete is armed
-	ti       *TextInput
-}
-
-// deletePreview is the count phase's verdict: the counts line and whether
-// the act needs the typed escalation.
-type deletePreview struct {
-	line     string
-	escalate bool
-}
-
 // NewBrowser builds the face; version lands in the header.
 func NewBrowser(app *App, svc *api.App, version string) *Browser {
 	b := &Browser{
@@ -803,8 +783,8 @@ func (b *Browser) activeInput() *TextInput {
 		if ti, ok := m.Data.(*TextInput); ok {
 			return ti
 		}
-		if ask, ok := m.Data.(*deleteAsk); ok && ask.escalate {
-			return ask.ti
+		if ask, ok := m.Data.(*delAsk); ok && ask.typed {
+			return ask.ti // the Delete Window's typed partition takes a paste
 		}
 		if po, ok := m.Data.(pasteOwner); ok {
 			return po.PasteTarget()
@@ -1349,20 +1329,34 @@ func (b *Browser) openContextMenu(mx, my int) {
 	s3 := b.s3 && b.bucket != ""
 	// Every accelerator reads off the key map (accelerator): the menu
 	// names the key the face answers, or the sheet and the menu drift.
-	items := []menuAction{
-		{MenuItem{Label: i18n.T("dirv.openDir"), Accelerator: accelerator("open"), Disabled: !has || !e.IsDir}, b.openEntry},
-		{MenuItem{Label: i18n.T("tui.ctx.properties"), Accelerator: accelerator("properties"), Disabled: !has}, b.showProperties},
-		{MenuItem{Label: i18n.T("menu.rename") + glyphEllipsis, Accelerator: accelerator("rename"), Disabled: !has || ro}, b.promptRename},
-		{MenuItem{Label: i18n.T("menu.delete") + glyphEllipsis, Accelerator: accelerator("delete"), Danger: true, Disabled: !has || ro}, b.confirmDelete},
-		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: i18n.T("transfer.kindDownload") + glyphEllipsis, Accelerator: accelerator("download"), Disabled: !has || e.IsDir}, b.promptDownload},
-		{MenuItem{Label: i18n.T("menu.copy"), Accelerator: accelerator("copy"), Disabled: !has || !s3}, b.copyMarked},
-		{MenuItem{Label: i18n.T("menu.copyUrl"), Disabled: !has}, b.copyUrls},
-		{MenuItem{Label: i18n.T("tui.ctx.pasteHere"), Accelerator: accelerator("paste"), Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
-		{MenuItem{Separator: true}, nil},
-		{MenuItem{Label: i18n.T("transfer.kindUpload") + glyphEllipsis, Accelerator: accelerator("upload"), Disabled: ro}, b.promptUpload},
-		{MenuItem{Label: i18n.T("tui.ctx.newFolder") + glyphEllipsis, Accelerator: accelerator("new-folder"), Disabled: ro}, b.promptMkdir},
-		{MenuItem{Label: i18n.T("menu.refresh"), Accelerator: accelerator("refresh")}, b.reload},
+	var items []menuAction
+	if b.s3 && b.bucket == "" {
+		// The bucket list's menu is the desktop's bucket-row menu: a
+		// bucket opens, refreshes and deletes whole — never an object's
+		// verbs under an object's name.
+		items = []menuAction{
+			{MenuItem{Label: i18n.T("dirv.openDir"), Accelerator: accelerator("open"), Disabled: !has}, b.openEntry},
+			{MenuItem{Separator: true}, nil},
+			{MenuItem{Label: i18n.T("tui.delbucket.confirm") + glyphEllipsis, Accelerator: accelerator("delete"), Danger: true, Disabled: !has || ro}, func() { b.confirmDelete("") }},
+			{MenuItem{Separator: true}, nil},
+			{MenuItem{Label: i18n.T("menu.refresh"), Accelerator: accelerator("refresh")}, b.reload},
+		}
+	} else {
+		items = []menuAction{
+			{MenuItem{Label: i18n.T("dirv.openDir"), Accelerator: accelerator("open"), Disabled: !has || !e.IsDir}, b.openEntry},
+			{MenuItem{Label: i18n.T("tui.ctx.properties"), Accelerator: accelerator("properties"), Disabled: !has}, b.showProperties},
+			{MenuItem{Label: i18n.T("menu.rename") + glyphEllipsis, Accelerator: accelerator("rename"), Disabled: !has || ro}, b.promptRename},
+			{MenuItem{Label: i18n.T("menu.delete") + glyphEllipsis, Accelerator: accelerator("delete"), Danger: true, Disabled: !has || ro}, func() { b.confirmDelete("") }},
+			{MenuItem{Separator: true}, nil},
+			{MenuItem{Label: i18n.T("transfer.kindDownload") + glyphEllipsis, Accelerator: accelerator("download"), Disabled: !has || e.IsDir}, b.promptDownload},
+			{MenuItem{Label: i18n.T("menu.copy"), Accelerator: accelerator("copy"), Disabled: !has || !s3}, b.copyMarked},
+			{MenuItem{Label: i18n.T("menu.copyUrl"), Disabled: !has}, b.copyUrls},
+			{MenuItem{Label: i18n.T("tui.ctx.pasteHere"), Accelerator: accelerator("paste"), Disabled: !s3 || ro || len(b.clip) == 0}, b.pasteInto},
+			{MenuItem{Separator: true}, nil},
+			{MenuItem{Label: i18n.T("transfer.kindUpload") + glyphEllipsis, Accelerator: accelerator("upload"), Disabled: ro}, b.promptUpload},
+			{MenuItem{Label: i18n.T("tui.ctx.newFolder") + glyphEllipsis, Accelerator: accelerator("new-folder"), Disabled: ro}, b.promptMkdir},
+			{MenuItem{Label: i18n.T("menu.refresh"), Accelerator: accelerator("refresh")}, b.reload},
+		}
 	}
 	if mx < 0 || my < 0 {
 		// The keyboard road: the menu opens on the selected row when it
@@ -2303,163 +2297,11 @@ func (b *Browser) renameEntry(e listing.Entry, name string) {
 	})
 }
 
-// ── verbs: delete ─────────────────────────────────────────────────────────
-
-// confirmDelete opens the Delete dialog at once — victims named, the
-// safe Cancel focused — while the service counts what the delete would
-// remove off-loop (count-then-act). Delete stays unarmed until the
-// count lands; above the force threshold the dialog grows the typed
-// "delete" the GUI demands (L2), and the act carries force only then.
-func (b *Browser) confirmDelete() {
-	ents := b.selectedEntries()
-	if len(ents) == 0 {
-		b.flash(i18n.T("tui.err.nothingSelected"), false)
-		return
-	}
-	if b.s3 && b.bucket == "" {
-		b.flash(i18n.T("tui.err.noBucket"), false)
-		return
-	}
-	if b.refuseReadOnly(i18n.T("tui.verb.delete")) {
-		return
-	}
-	ask := &deleteAsk{ents: ents, ti: &TextInput{Placeholder: i18n.T("tui.delete.typePlaceholder"), Focused: true}}
-	shown := min(len(ents), 3)
-	d := &Dialog{
-		Title:  i18n.T("delw.title"),
-		Width:  64,
-		Height: 7 + shown + boolInt(len(ents) > shown),
-		Data:   ask,
-		Content: func(s *Screen, x, y, w, _ int) {
-			s.Text(x, y+1, truncateFits(i18n.N("tui.delete.question", len(ents)), w), stPlain())
-			for i := range shown {
-				// a neutral bullet: the cross glyph is the error mark, and a
-				// victim list reading like failures invites the wrong glance
-				s.Text(x, y+2+i, truncateFits("  "+string(glDot)+" "+ents[i].Name, w), stDanger())
-			}
-			if len(ents) > shown {
-				s.Text(x, y+2+shown, "  "+string(glyphEllipsis)+" "+i18n.N("tui.delete.more", len(ents)-shown), stDim())
-			}
-			yy := y + 3 + shown
-			switch {
-			case ask.err != "":
-				s.Text(x, yy, truncateFits(string(glCross)+" "+ask.err, w), stWarn())
-			case !ask.ready:
-				s.Text(x, yy, i18n.T("tasks.counting")+glyphEllipsis, stDim())
-			default:
-				s.Text(x, yy, truncateFits(ask.preview, w), stWarn())
-			}
-			if ask.escalate {
-				s.Text(x, yy+2, i18n.T("delw.typeWord", "word", "delete"), stDanger())
-				ask.ti.SetRect(x, yy+3, w, 1)
-				ask.ti.Draw(s)
-			}
-		},
-		OnKey: func(k KeyEvent, _ *Dialog) bool {
-			if ask.escalate && k.Key != KeyTab && k.Key != KeyBacktab && k.Key != KeyEnter && k.Key != KeyEsc {
-				return ask.ti.HandleKey(k)
-			}
-			return false
-		},
-		Buttons: []DialogButton{
-			{Label: i18n.T("dlg.cancel"), Action: func() { b.app.PopModal() }},
-			{Label: i18n.T("delw.go"), Style: Style{Fg: theme.Danger}, Action: func() {
-				if !ask.ready || ask.err != "" {
-					return // unarmed: no count, no delete
-				}
-				if ask.escalate && strings.TrimSpace(ask.ti.Value()) != "delete" {
-					return // the typed escalation is the GUI's law too
-				}
-				b.app.PopModal()
-				b.deleteEntries(ents, ask.escalate)
-			}},
-		},
-		OnCancel: func() { b.app.PopModal() },
-	}
-	b.app.PushModal(d)
-
-	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
-	// The worker reads no face state: the glyph set is a boot-time fact,
-	// snapshotted with the seat's other facts so the count's line is
-	// composed from what the loop saw.
-	sep, dash := glSep, glDash
-	keys := make([]string, len(ents))
-	for i, e := range ents {
-		keys[i] = objKey(prefix, e.Name)
-		if e.IsDir {
-			keys[i] += "/"
-		}
-		if !isS3 {
-			keys[i] = b.remotePath(e)
-		}
-	}
-	goValue(b.app, func() (deletePreview, error) {
-		if isS3 {
-			p, err := b.svc.SourcePreviewDelete(src, bucket, keys)
-			if err != nil {
-				return deletePreview{}, err
-			}
-			// The walk total leads: the typed escalation above the force
-			// threshold must be legible as a count (51 objects behind one
-			// folder row), not inferred from "1 folder".
-			return deletePreview{
-				line: i18n.N("tui.delete.previewItems", int(p.Count), "sep", sep,
-					"objects", i18n.N("tui.delete.objects", p.Objects), "folders", i18n.N("tui.delete.folders", p.Folders), "dash", dash, "size", humanBytes(p.Bytes)),
-				escalate: p.RequiresL2,
-			}, nil
-		}
-		p, err := b.svc.RemoteDeletePreview(src, keys)
-		if err != nil {
-			return deletePreview{}, err
-		}
-		line := i18n.T("tui.delete.previewRemote", "files", i18n.N("tui.delete.files", int(p.Files)), "folders", i18n.N("tui.delete.folders", int(p.Folders)),
-			"dash", dash, "size", humanBytes(p.Bytes))
-		if len(p.Errors) > 0 {
-			line += " " + sep + " " + i18n.N("tui.delete.unreadable", len(p.Errors))
-		}
-		return deletePreview{line: line, escalate: p.RequiresL2}, nil
-	}, func(p deletePreview, err error) {
-		if b.app.TopModal() == nil || b.app.TopModal().Data != ask {
-			return // the user already walked away
-		}
-		if err != nil {
-			ask.err = asciiSafe(err.Error())
-			return
-		}
-		ask.preview, ask.ready, ask.escalate = asciiSafe(p.line), true, p.escalate
-		if ask.escalate {
-			d.Height += 3 // the typed escalation's rows
-		}
-	})
-}
-
 func boolInt(v bool) int {
 	if v {
 		return 1
 	}
 	return 0
-}
-
-func (b *Browser) deleteEntries(ents []listing.Entry, force bool) {
-	isS3, src, bucket, prefix := b.s3, b.sourceName(), b.bucket, b.prefix
-	keys := make([]string, len(ents))
-	for i, e := range ents {
-		keys[i] = objKey(prefix, e.Name)
-		if e.IsDir {
-			keys[i] += "/"
-		}
-		if !isS3 {
-			keys[i] = b.remotePath(e)
-		}
-	}
-	b.runVerb(i18n.T("dirv.deleted"), func() error {
-		if isS3 {
-			_, err := b.svc.SourceDeleteSelection(src, bucket, keys, force)
-			return err
-		}
-		_, err := b.svc.RemoteRemove(src, keys, force)
-		return err
-	})
 }
 
 // ── verbs: transfers ──────────────────────────────────────────────────────

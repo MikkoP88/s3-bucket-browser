@@ -22,7 +22,7 @@ func TestTUILoadDefaultsWhenFileMissing(t *testing.T) {
 
 func TestTUISaveLoadRoundTrip(t *testing.T) {
 	isolate(t)
-	want := TUIPrefs{Lang: "fi", Conflict: TUIConflictRename, Glyphs: TUIGlyphsASCII}
+	want := TUIPrefs{Lang: "fi", Conflict: TUIConflictRename, Glyphs: TUIGlyphsASCII, DelTyped: true}
 	if err := SaveTUI(want); err != nil {
 		t.Fatal(err)
 	}

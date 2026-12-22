@@ -143,6 +143,8 @@ var keymap = []Binding{
 	{ID: "settings", Section: "tui.section.view", Keys: "F12", Action: "tui.key.settings.action"},
 	{ID: "delete", Section: "tui.section.edit", Keys: "Del", Action: "tui.key.delete.action",
 		Desktop: "Del", When: noPanel},
+	{ID: "delete-permanent", Section: "tui.section.edit", Keys: "Shift+Del", Action: "tui.key.delete-permanent.action",
+		Desktop: "Shift+Del", When: noPanel, Note: "tui.key.delete-permanent.note"},
 	{ID: "rename", Section: "tui.section.edit", Keys: "F2", Action: "tui.key.rename.action", Desktop: "F2"},
 	{ID: "menu", Section: "tui.section.view", Keys: "m / F10", Action: "tui.key.menu.action",
 		Desktop: "Menu / Shift+F10"},
@@ -229,15 +231,16 @@ var runs = map[string]func(*Browser, KeyEvent) bool{
 		b.cycleFocus(k.Key == KeyBacktab)
 		return true
 	},
-	"escape":     func(b *Browser, _ KeyEvent) bool { return b.escape() },
-	"help":       func(b *Browser, _ KeyEvent) bool { b.showHelp(0); return true },
-	"transfers":  func(b *Browser, _ KeyEvent) bool { b.toggleXfers(); return true },
-	"refresh":    func(b *Browser, _ KeyEvent) bool { b.reload(); return true },
-	"tasks":      func(b *Browser, _ KeyEvent) bool { b.toggleTasks(); return true },
-	"new-folder": func(b *Browser, _ KeyEvent) bool { b.promptMkdir(); return true },
-	"properties": func(b *Browser, _ KeyEvent) bool { b.showProperties(); return true },
-	"settings":   func(b *Browser, _ KeyEvent) bool { b.promptSettings(); return true },
-	"delete":     func(b *Browser, _ KeyEvent) bool { b.confirmDelete(); return true },
+	"escape":           func(b *Browser, _ KeyEvent) bool { return b.escape() },
+	"help":             func(b *Browser, _ KeyEvent) bool { b.showHelp(0); return true },
+	"transfers":        func(b *Browser, _ KeyEvent) bool { b.toggleXfers(); return true },
+	"refresh":          func(b *Browser, _ KeyEvent) bool { b.reload(); return true },
+	"tasks":            func(b *Browser, _ KeyEvent) bool { b.toggleTasks(); return true },
+	"new-folder":       func(b *Browser, _ KeyEvent) bool { b.promptMkdir(); return true },
+	"properties":       func(b *Browser, _ KeyEvent) bool { b.showProperties(); return true },
+	"settings":         func(b *Browser, _ KeyEvent) bool { b.promptSettings(); return true },
+	"delete":           func(b *Browser, _ KeyEvent) bool { b.confirmDelete(""); return true },
+	"delete-permanent": func(b *Browser, _ KeyEvent) bool { b.confirmDelete(delPermanent); return true },
 	"clear-finished": func(b *Browser, _ KeyEvent) bool {
 		b.panelClearFinished()
 		return true

@@ -16,7 +16,7 @@ import (
 //  1. The worker half — every service call (a method on *api.App) sits
 //     inside the work closure handed to one of the worker roads: App.Go,
 //     goValue, or the browser's thin wrappers that pass that closure
-//     straight to them (runVerb, goList, startJob). The closure reads
+//     straight to them (runVerb, goList, startJob, runDelete). The closure reads
 //     no face state — the seat's facts are snapshotted into locals on
 //     the loop before the road is taken. A named function handed to a
 //     road (a method value) is worker code whole.
@@ -52,10 +52,10 @@ var instantCalls = map[string]string{
 
 // The worker roads and the position of the argument that carries the
 // work: Go(work, then); goValue(app, work, then); goList(seq, work);
-// runVerb(okMsg, fn); startJob(label, start). The then callbacks run on
-// the loop and are never roads.
+// runVerb(okMsg, fn); startJob(label, start); runDelete(act, okLine,
+// after). The then callbacks run on the loop and are never roads.
 var (
-	selectorRoads = map[string]int{"Go": 0, "goList": 1, "runVerb": 1, "startJob": 1}
+	selectorRoads = map[string]int{"Go": 0, "goList": 1, "runVerb": 1, "startJob": 1, "runDelete": 0}
 	identRoads    = map[string]int{"goValue": 1}
 )
 

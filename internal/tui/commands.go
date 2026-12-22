@@ -52,7 +52,7 @@ var commands = []command{
 			b.mkdirAt(strings.Join(args, " "))
 		}},
 	{Name: "rm", Section: "tui.section.edit", What: "tui.cmd.rm.what", run: func(b *Browser, _ []string) {
-		b.confirmDelete()
+		b.confirmDelete("")
 	}},
 
 	{Name: "xfers", Section: "tui.section.view", What: "tui.cmd.xfers.what", run: func(b *Browser, _ []string) { b.toggleXfers() }},

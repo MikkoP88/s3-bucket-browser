@@ -328,11 +328,12 @@ func TestKeymapPrecedence(t *testing.T) {
 	cases := []want{
 		{"listing", "q", "quit"}, {"listing", "Ctrl+Q", "quit"},
 		{"listing", "a", ""}, {"listing", "e", ""}, {"listing", "t", ""}, {"listing", "n", ""}, {"listing", "x", ""}, {"listing", "p", ""}, {"listing", "C", ""},
-		{"listing", "r", "refresh"}, {"listing", "Del", "delete"},
+		{"listing", "r", "refresh"}, {"listing", "Del", "delete"}, {"listing", "Shift+Del", "delete-permanent"},
 		{"listing", "Enter", ""}, {"listing", "Space", ""}, {"listing", "Up", ""}, {"listing", "Down", ""}, {"listing", "PgDn", ""}, {"listing", "Home", ""}, {"listing", "End", ""},
 		{"listing", "Ctrl+N", ""}, {"listing", "Ctrl+Z", ""}, {"listing", "Ctrl+P", ""},
 		{"rail", "a", "source-add"}, {"rail", "e", "source-edit"}, {"rail", "t", "source-test"}, {"rail", "n", "source-new-bucket"},
-		{"rail", "r", "source-reconnect"}, {"rail", "Del", "source-remove"}, {"rail", "m", "source-menu"}, {"rail", "F10", "source-menu"},
+		{"rail", "r", "source-reconnect"}, {"rail", "Del", "source-remove"}, {"rail", "Shift+Del", "delete-permanent"},
+		{"rail", "m", "source-menu"}, {"rail", "F10", "source-menu"},
 		{"rail", "x", ""}, {"rail", "p", ""}, {"rail", "C", ""}, {"rail", "Enter", ""},
 		{"transfers panel", "r", "retry"}, {"transfers panel", "p", "pause-resume"}, {"transfers panel", "Enter", "pause-resume"},
 		{"transfers panel", "Space", "pause-resume"}, {"transfers panel", "x", "cancel-job"}, {"transfers panel", "C", "clear-finished"},
@@ -1419,7 +1420,7 @@ func TestMenuAcceleratorsReadTheKeyMap(t *testing.T) {
 	}
 	app.CloseMenu()
 	// The primary keys the menus show are the desktop's where the faces share them.
-	for id, want := range map[string]string{"copy": "c", "paste": "v", "upload": "u", "download": "d", "refresh": "F5", "new-folder": "F7", "rename": "F2", "delete": "Del"} {
+	for id, want := range map[string]string{"copy": "c", "paste": "v", "upload": "u", "download": "d", "refresh": "F5", "new-folder": "F7", "rename": "F2", "delete": "Del", "delete-permanent": "Shift+Del"} {
 		if got := accelerator(id); got != want {
 			t.Errorf("accelerator(%s) = %q, want %q", id, got, want)
 		}

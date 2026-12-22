@@ -33,6 +33,10 @@ func (a *App) SetTUISettings(p appsettings.TUIPrefs) (appsettings.TUIPrefs, erro
 	if glyphs == "" {
 		glyphs = "auto"
 	}
-	a.emitLog(LogInfo, "settings", fmt.Sprintf("terminal preferences saved: language %s · conflict policy %s · glyphs %s", lang, conflict, glyphs))
+	typed := "off"
+	if stored.DelTyped {
+		typed = "on"
+	}
+	a.emitLog(LogInfo, "settings", fmt.Sprintf("terminal preferences saved: language %s · conflict policy %s · glyphs %s · typed delete %s", lang, conflict, glyphs, typed))
 	return stored, nil
 }

@@ -31,8 +31,10 @@ import (
 // the boot (which seats the environment's language) and restores it.
 
 // windows are the states whose value cells are windows of a longer
-// value by design (the desktop's own text cells show a window too).
-var windowsByDesign = map[string]bool{"properties": true, "conflict rows": true}
+// value by design (the desktop's own text cells show a window too), and
+// the one state whose ellipsis is its word's own (the Delete Window's
+// "Counting…" line).
+var windowsByDesign = map[string]bool{"properties": true, "conflict rows": true, "delete/counting": true}
 
 // cellAt answers the rune painted at display column col of a frame line
 // ("" past the end or in the right half of a wide rune).
@@ -285,6 +287,58 @@ func everyWindow(t *testing.T, app *App, b *Browser, lang string) {
 	app.handle(KeyEvent{Key: KeyDelete})
 	waitReady(t, app)
 	check("delete")
+	closeAll()
+
+	// ── the Delete Window: every state it opens in ─────────────────────
+	// hand-built payloads through the count's own landing road (the typed
+	// partition, the keys' seat), the counting and the failed count through
+	// the open road alone.
+	delState := func(name, title, goLabel string, ask *delAsk) {
+		t.Helper()
+		d := b.pushDeleteWindow(ask, title, goLabel)
+		ask.ready = true
+		b.landDeleteFacts(ask, d)
+		check(name)
+		closeAll()
+	}
+	delTitle, delGo := i18n.T("delw.title"), i18n.T("delw.go")
+	delInput := func() *TextInput {
+		return &TextInput{Placeholder: i18n.T("tui.delete.typePlaceholder"), Focused: true}
+	}
+	delState("delete/plain", delTitle, delGo, &delAsk{target: "s3://lab/docs/report.pdf", keys: []string{"docs/report.pdf"}, ti: delInput(),
+		stats: selectionStats(delFacts{objects: 1, bytes: 2048}), cands: []string{i18n.T("delw.noHistory")}})
+	delState("delete/typed", delTitle, delGo, &delAsk{target: "s3://lab/docs/report.pdf", keys: []string{"docs/report.pdf"}, ti: delInput(), typed: true, word: "delete",
+		stats: selectionStats(delFacts{objects: 1, bytes: 2048}), cands: []string{i18n.T("delw.noHistory")}})
+	delState("delete/remote", delTitle, delGo, &delAsk{target: "lab:/srv/backup/db.dump", keys: []string{"/srv/backup/db.dump"}, ti: delInput(),
+		stats: selectionStats(delFacts{objects: 1, bytes: 2048}), warn: i18n.T("tui.delete.remoteWarn"), cands: []string{i18n.T("tui.delete.remoteWarn")}})
+	types := []string{delMarker, delKeep, delPermanent}
+	for _, mode := range types {
+		name := map[string]string{delMarker: "marker", delKeep: "keep", delPermanent: "permanent"}[mode]
+		delState("delete/versioned/"+name, delTitle, delGo, &delAsk{target: "s3://lab/docs/report.pdf", keys: []string{"docs/report.pdf"}, ti: delInput(),
+			stats: selectionStats(delFacts{objects: 1, bytes: 2048}), modes: types, versioned: true, mode: mode,
+			cands: []string{i18n.T("delw.permWarn"), i18n.T("delw.keepWarn")}})
+	}
+	// the escalated count: the typed word demanded whatever the setting says,
+	// the walk total behind a folder, unreadable paths named
+	delState("delete/escalated", delTitle, delGo, &delAsk{target: "s3://lab/docs", keys: []string{"docs/", "notes.txt"}, ti: delInput(), typed: true, word: "delete", l2: true,
+		stats: selectionStats(delFacts{objects: 1, folders: 1, total: 120, bytes: 5, unreadable: 2}), cands: []string{i18n.T("delw.noHistory")}})
+	delState("delete/bucket", i18n.T("tui.delbucket.title", "bucket", "lab-bucket"), i18n.T("tui.delbucket.confirm"),
+		&delAsk{kind: delBucket, target: "s3://lab-bucket", bucket: "lab-bucket", typed: true, word: "lab-bucket", l2: true, ti: &TextInput{Placeholder: "lab-bucket", Focused: true},
+			stats: []string{i18n.T("delw.objects", "n", 3), i18n.T("ver.count", "n", 12), i18n.T("mark.count", "n", 2)},
+			warn:  i18n.T("tui.delbucket.warnFull"),
+			cands: []string{i18n.T("tui.delbucket.warnFull")}})
+	// the bucket window while its count is away (the name typed into it)
+	counting := &delAsk{kind: delBucket, target: "s3://lab-bucket", bucket: "lab-bucket", typed: true, word: "lab-bucket", ti: &TextInput{Placeholder: "lab-bucket", Focused: true}}
+	b.pushDeleteWindow(counting, i18n.T("tui.delbucket.title", "bucket", "lab-bucket"), i18n.T("tui.delbucket.confirm"))
+	typeKeys(t, app, "lab-bu")
+	check("delete/counting")
+	closeAll()
+	// a failed count: the error in the window, the verb unarmed
+	failed := &delAsk{target: "s3://lab/docs/report.pdf", keys: []string{"docs/report.pdf"}, ti: delInput(),
+		err: asciiSafe("operation error S3: GetBucketVersioning, https response error StatusCode: 403, api error AccessDenied: Access Denied.")}
+	d := b.pushDeleteWindow(failed, delTitle, delGo)
+	failed.layout(d)
+	check("delete/count failed")
 	closeAll()
 
 	// ── the conflicts ──────────────────────────────────────────────────

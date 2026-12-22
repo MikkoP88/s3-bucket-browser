@@ -90,6 +90,11 @@ func (a *App) previewDeleteC(c *s3client.Client, bucket string, keys []string) (
 	return p, nil
 }
 
+// DeleteResult is the delete verbs' verdict — an alias of the engine's
+// type, so a face names it through the service alone (the terminal face
+// imports no engine package).
+type DeleteResult = transfer.DeleteResult
+
 // DeleteSelection removes the selected objects/folders. The server re-counts
 // and refuses large batches unless force=true, which the frontend only sets
 // after the typed-confirmation dialog (L2) — same contract as `s3b rm --force`.

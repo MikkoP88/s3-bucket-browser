@@ -114,11 +114,11 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	if fd = st.form.FocusedField(); fd.Label != "Glyphs" || fd.Kind != FieldChoice || st.keys[fd] != "glyphs" || fd.ChoiceText() != "Auto (locale)" {
 		t.Fatalf("the second field is not the glyph set: %+v", fd)
 	}
-	if len(st.pages) != 6 || st.page != 0 || st.pages[0].label != "Appearance" || st.pages[5].label != "Security" {
+	if len(st.pages) != 7 || st.page != 0 || st.pages[0].label != "Appearance" || st.pages[6].label != "Security" {
 		t.Fatalf("pages = %+v (page %d)", st.pages, st.page)
 	}
 	lines := draw(t, app, b)
-	for _, want := range []string{"Settings", " Appearance ", "File transfers", "Network", "Transfer engine", "Logging", "Security", "Alt or Ctrl + Left/Right", "Language", "Glyphs", "Auto (locale)", "S3B_TUI_ASCII"} {
+	for _, want := range []string{"Settings", " Appearance ", "File transfers", "Network", "Transfer engine", "Deleting", "Logging", "Security", "Alt or Ctrl + Left/Right", "Language", "Glyphs", "Auto (locale)", "S3B_TUI_ASCII"} {
 		if FindText(lines, want) < 0 {
 			t.Errorf("the sheet is missing %q:\n%s", want, strings.Join(lines, "\n"))
 		}
@@ -236,6 +236,30 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	if fd.ChoiceText() != "16 MiB" {
 		t.Fatalf("part size = %q, want 16 MiB", fd.ChoiceText())
 	}
+	// The Deleting page: the desktop's page in the terminal — of its three
+	// switches the typed word is the one the Delete Window honors; the
+	// other two are the face's own laws, said aloud as an info row. The
+	// switch is the page's first field, so the keys land on it.
+	app.handle(KeyEvent{Key: KeyRight, Mod: ModAlt})
+	if st.pages[st.page].label != "Deleting" || st.form.FocusedField() == nil || st.form.FocusedField().Label != `Require typing "delete"` {
+		t.Fatalf("Alt+Right off the engine page must open Deleting on its switch (page=%s focus=%v)", st.pages[st.page].label, st.form.FocusedField())
+	}
+	if fd = st.form.FocusedField(); fd.Kind != FieldToggle || fd.On || st.keys[fd] != "delTyped" || fd.Hint == "" {
+		t.Fatalf("the typed-delete switch rests off under its hint: %+v", fd)
+	}
+	if len(st.form.Fields) != 2 || st.form.Fields[1].Kind != FieldInfo || st.form.Fields[1].Label != "Delete window" || st.form.Fields[1].Text != "always used" {
+		t.Fatalf("the Deleting page is the switch and the window's law: %s", labelsOf(st.form.Fields))
+	}
+	if lines = draw(t, app, b); FindText(lines, "always used") < 0 || FindText(lines, "every delete asks") < 0 || FindText(lines, `delete without prompting`) < 0 {
+		t.Errorf("the Deleting page must carry the window's law whole:\n%s", strings.Join(lines, "\n"))
+	}
+	if FindText(lines, "50") < 0 {
+		t.Errorf("the switch's hint must name the escalation threshold:\n%s", strings.Join(lines, "\n"))
+	}
+	app.handle(KeyEvent{Key: KeyRune, Rune: ' '}) // Space: the word guards every confirmation
+	if fd = st.form.FocusedField(); !fd.On || !st.dirty() {
+		t.Fatal("Space on the typed-delete switch must stage it")
+	}
 	b.grid.Marks[2] = true // beta.bin: a mark must survive the glyph recompose
 	saveByKeys(t, app, m, st)
 	if m.focusBtn != 2 {
@@ -248,7 +272,7 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	if !b.toastOk {
 		t.Fatalf("a saved sheet is a success toast: %q", toast)
 	}
-	want := appsettings.TUIPrefs{Conflict: appsettings.TUIConflictOverwrite, Glyphs: appsettings.TUIGlyphsASCII}
+	want := appsettings.TUIPrefs{Conflict: appsettings.TUIConflictOverwrite, Glyphs: appsettings.TUIGlyphsASCII, DelTyped: true}
 	if got := svc.GetTUISettings(); got != want {
 		t.Fatalf("stored prefs = %+v, want %+v", got, want)
 	}
@@ -308,6 +332,10 @@ func TestSettingsSheetGrammar(t *testing.T) {
 	app.handle(KeyEvent{Key: KeyRight, Mod: ModAlt})
 	if fd = st.form.FocusedField(); fd.ChoiceText() != "16 MiB" {
 		t.Fatalf("the sheet must reopen on the stored part size: %q", fd.ChoiceText())
+	}
+	app.handle(KeyEvent{Key: KeyRight, Mod: ModAlt})
+	if fd = st.form.FocusedField(); fd.Kind != FieldToggle || !fd.On || st.dirty() {
+		t.Fatalf("the sheet must reopen on the stored typed-delete switch: %+v dirty=%v", fd, st.dirty())
 	}
 	m.Buttons[2].Action() // Save on an unchanged draft
 	if app.TopModal() != nil || b.toast != toast {
@@ -495,10 +523,10 @@ func TestSettingsSecurityAndLogging(t *testing.T) {
 
 	// Security: Space on the toggle flips it, the flip is refused without
 	// a keyring, the row returns to the on-disk truth with the reason.
-	for range 5 {
+	for range 6 {
 		app.handle(KeyEvent{Key: KeyRight, Mod: ModAlt})
 	}
-	if st.page != 5 || st.form.FocusedField() == nil || st.form.FocusedField().Label != "Secure storage (data at rest)" || st.form.FocusedField().Kind != FieldToggle {
+	if st.page != 6 || st.form.FocusedField() == nil || st.form.FocusedField().Label != "Secure storage (data at rest)" || st.form.FocusedField().Kind != FieldToggle {
 		t.Fatalf("the Security page starts on the toggle (page=%d focus=%v)", st.page, st.form.FocusedField())
 	}
 	app.handle(key(' '))
@@ -638,7 +666,7 @@ func TestSettingsSecurityAndLogging(t *testing.T) {
 		t.Fatal(err)
 	}
 	m, st = settingsSheet(t, app, b)
-	st.show(4)
+	st.show(5)
 	fd = st.form.FocusedField()
 	app.handle(KeyEvent{Key: KeyRight})
 	app.handle(KeyEvent{Key: KeyRight}) // Choose folder…: the row shows
@@ -680,13 +708,13 @@ func TestSettingsHintsWrapWhole(t *testing.T) {
 	app, b, _, _ := newLocalBrowser(t)
 	app.screen.Resize(100, 24)
 	app.resizeRoot()
-	for page := range 6 {
+	for page := range 7 {
 		m, st := settingsSheet(t, app, b)
 		st.show(page)
 		lines := draw(t, app, b)
 		_, dy, _, dh := m.Rect()
 		sheet := lines[dy : dy+dh]
-		if FindText(sheet, "Secure storage (data at rest)") < 0 && page == 5 {
+		if FindText(sheet, "Secure storage (data at rest)") < 0 && page == 6 {
 			t.Errorf("the Security page must carry the desktop's whole label:\n%s", strings.Join(sheet, "\n"))
 		}
 		for _, fd := range st.form.Fields {
@@ -733,7 +761,7 @@ func TestSettingsInfoValueWindow(t *testing.T) {
 	app.screen.Resize(100, 24)
 	app.resizeRoot()
 	_, st := settingsSheet(t, app, b)
-	st.show(5)
+	st.show(6)
 	lines := draw(t, app, b)
 	vx, vw := st.form.last[0], st.form.last[1]
 	var fd *Field

@@ -1271,12 +1271,12 @@ bar (`cd s3://bucket/prefix`, `cd NAME://dir`, relative paths,
 | Enter | open folder · file properties |
 | Backspace · Alt+Up · Alt+Left / Alt+Right | parent folder (a bucket-scoped source answers "at the source root") · Back / Forward over the places you landed (200 kept; the ends say so) |
 | `/` · Ctrl+F · `:` | live filter (Enter applies, Esc clears) · live filter · command bar (`:help` lists the commands) |
-| F2 · F7 · Del | rename · new folder · delete (confirmed) |
+| F2 · F7 · Del · Shift+Del | rename · new folder · delete — the GUI's Delete Window: the service counts first (*Cancel* the default, nothing armed until the count lands), a versioned bucket offers the three delete types (the safe marker first), more than 50 objects or the *Require typing "delete"* switch demands the typed word · the same window opened on *Delete permanently (all versions)* |
 | `u` · `d` | upload · download (F3 the live transfers panel: p pause, x cancel, r retry, C clear; F6 the tasks panel) |
 | `c` · `v` · Ctrl+C | copy · paste (S3) · copy — Ctrl+C never quits |
 | Space · Ctrl+Click · Ctrl+A · `i` | mark items · select all of the filtered view (the count is said) · invert the marks (the GUI's Ctrl+I) |
 | F8 · Alt+Enter · F1 · `:help` | properties · properties · the Help sheet's *Keys* page (every key by section, folding under the arrows) · its *Commands* page |
-| F12 · Ctrl+S | Settings (six pages — Alt or Ctrl + Left/Right turns them; the first row is the language) · save the profile file |
+| F12 · Ctrl+S | Settings (seven pages — Alt or Ctrl + Left/Right turns them; the first row is the language, the Deleting page the typed-delete switch) · save the profile file |
 | rail: `a` · `e` · `t` · `n` · `r` · Del | with the rail focused: add · edit · test · reconnect · new bucket · remove a source (F10 / `m` its menu) |
 | F5 · `r` · Tab | refresh · refresh · rail ↔ listing |
 | Esc | cancel a listing in flight · close · clear the filter · unmark |

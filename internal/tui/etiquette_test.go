@@ -276,11 +276,11 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		{"rename prompt", func() { app.handle(KeyEvent{Key: KeyF2}) }, func() { app.PopModal() }, "Rename"},
 		{"new folder prompt", func() { app.handle(KeyEvent{Key: KeyF7}) }, func() { app.PopModal() }, "folder"},
 		// The delete dialog outlives its frame: the count lands off-loop,
-		// so the rig rides it to the armed preview before walking away
+		// so the rig rides it to the landed facts before walking away
 		// (a worker left in flight would read a glyph set a later test
 		// swaps).
-		{"delete confirm", func() { app.handle(KeyEvent{Key: KeyDelete}) }, func() {}, "Delete"},
-		{"delete counted", func() { waitReady(t, app) }, func() { app.PopModal() }, "1 file, 0 folders"},
+		{"delete confirm", func() { app.handle(KeyEvent{Key: KeyDelete}) }, func() {}, "Counting"},
+		{"delete counted", func() { waitReady(t, app) }, func() { app.PopModal() }, "1 object(s)"},
 		// The setup phase and the windows the desktop's Help menu owns.
 		{"license gate", func() { b.pushLicenseGate(gateState(true)) }, func() { app.PopModal() }, "I accept"},
 		{"license gate busy", func() {
@@ -335,15 +335,16 @@ func TestASCIIFramesArePureASCII(t *testing.T) {
 		{"settings transfers", func() { openSettingsPage(t, app, b, 1) }, func() { closeSheet(app) }, "Conflict policy"},
 		{"settings network", func() { openSettingsPage(t, app, b, 2) }, func() { closeSheet(app) }, "Compare timeout"},
 		{"settings engine", func() { openSettingsPage(t, app, b, 3) }, func() { closeSheet(app) }, "Multipart part size"},
-		{"settings logging", func() { openSettingsPage(t, app, b, 4) }, func() { closeSheet(app) }, "Save logs to file"},
+		{"settings deleting", func() { openSettingsPage(t, app, b, 4) }, func() { closeSheet(app) }, "Require typing"},
+		{"settings logging", func() { openSettingsPage(t, app, b, 5) }, func() { closeSheet(app) }, "Save logs to file"},
 		{"settings logging custom", func() {
-			st := openSettingsPage(t, app, b, 4)
-			fieldOf(t, st, "Save logs to file").Choice = 2 // custom: the folder row and its picker hint
-			st.show(4)
-		}, func() { closeSheet(app) }, "lists the folders"},
-		{"settings security", func() { openSettingsPage(t, app, b, 5) }, func() { closeSheet(app) }, "Secure storage"},
-		{"settings security refused", func() {
 			st := openSettingsPage(t, app, b, 5)
+			fieldOf(t, st, "Save logs to file").Choice = 2 // custom: the folder row and its picker hint
+			st.show(5)
+		}, func() { closeSheet(app) }, "lists the folders"},
+		{"settings security", func() { openSettingsPage(t, app, b, 6) }, func() { closeSheet(app) }, "Secure storage"},
+		{"settings security refused", func() {
+			st := openSettingsPage(t, app, b, 6)
 			fieldOf(t, st, "Secure storage (data at rest)").Changed(fieldOf(t, st, "Secure storage (data at rest)"))
 		}, func() { closeSheet(app) }, "OS keyring unavailable"},
 		{"settings unsaved", func() {

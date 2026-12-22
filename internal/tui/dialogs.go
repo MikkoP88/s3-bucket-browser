@@ -72,6 +72,46 @@ func wrapText(text string, width int) []string {
 	return out
 }
 
+// wrapCells wraps one line to width cells without collapsing its
+// whitespace — a target, a path or a key is a name, and the spaces inside
+// it are part of it. The break prefers the last space that keeps the
+// piece within the width (the space stays on the line it ends); a run
+// longer than the width hard-cuts on cell boundaries. Every rune lands
+// whole: a wide glyph never loses half to the cut.
+func wrapCells(text string, width int) []string {
+	if width < 8 {
+		width = 8
+	}
+	var out []string
+	for _, para := range strings.Split(text, "\n") {
+		for StringWidth(para) > width {
+			runes := []rune(para)
+			n, acc, lastSpace := 0, 0, -1
+			for n < len(runes) {
+				rw := runeWidth(runes[n])
+				if acc+rw > width {
+					break
+				}
+				acc += rw
+				n++
+				if runes[n-1] == ' ' {
+					lastSpace = n
+				}
+			}
+			if n == 0 {
+				n = 1 // a glyph wider than the whole width goes alone
+			}
+			if lastSpace > 0 {
+				n = lastSpace
+			}
+			out = append(out, para[:len(string(runes[:n]))])
+			para = para[len(string(runes[:n])):]
+		}
+		out = append(out, para)
+	}
+	return out
+}
+
 // confirmAsk carries a confirm dialog's wrapped message and its tone.
 type confirmAsk struct {
 	lines   []string

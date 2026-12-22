@@ -3016,7 +3016,7 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-04', area: 'tui', action: 'Destructive verbs: :mkdir, F2 rename, Del confirm with an honest Cancel', ds: 'local FS', scenario: ':mkdir creates a real folder on disk and seats it in the listing with a success toast; F2 renames the selected file through the prompt dialog (old name gone, new name seated, bytes preserved on disk); Del opens a confirm naming its victim — unarmed until the service\'s count lands (a press before it is a no-op) — where Enter rides the focused Cancel honestly (the file survives) and, once the counted preview shows, Tab+Enter rides Delete (the file leaves disk and listing, success toast)', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-04', area: 'tui', action: 'Destructive verbs: :mkdir, F2 rename, Del confirm with an honest Cancel', ds: 'local FS', scenario: ':mkdir creates a real folder on disk and seats it in the listing with a success toast; F2 renames the selected file through the prompt dialog (old name gone, new name seated, bytes preserved on disk); Del opens the Delete Window — the desktop\'s own template: the victim\'s headline (lab:/renamed.txt), Cancel focused while the service counts off-loop ("Counting…"), the stats growing in place ("1 object(s) · 12 B") over the consequence line (a local source has no history: "Remote sources have no trash or versions — this cannot be undone.") — where Enter rides the focused Cancel honestly (the file survives) and, opened again, Tab+Enter rides Delete once the count shows (the file leaves disk and listing, "✓ Deleted 1 item(s)")', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
       await seatLegacy(send, waitNext); // the empty session seats on demand
       await waitNext((fr) => tuiHas(fr, 'alpha.txt'), 'the boot listing');
@@ -3035,20 +3035,27 @@ async function tuiBattery() {
       need(kept === 'x'.repeat(12), 'the renamed file must keep its bytes');
       send('\x1b[B\x1b[B\x1b[B\x1b[B'); // walk to renamed.txt (last row)
       send('\x1b[3~'); // Del
-      const confirm = await waitNext((fr) => tuiHas(fr, 'Delete 1 item?'), 'the delete confirm');
-      need(tuiHas(confirm, 'renamed.txt'), 'the confirm must name its victim');
+      // The count is a worker verdict: on a fast local source it can land
+      // before the first frame is flushed, so the opening oracle accepts
+      // either state and the counted frame is reused when it is the first.
+      const opened = await waitNext((fr) => tuiHas(fr, 'lab:/renamed.txt') && (tuiHas(fr, 'Counting') || /1 object\(s\)/.test((fr.lines || []).join('\n'))), 'the delete window opened');
+      need(tuiFooter(opened, ['Cancel', 'Delete']), 'the Delete Window must offer Cancel and Delete: ' + (opened.lines || []).join(' / ').slice(0, 300));
+      const confirm = tuiHas(opened, 'Counting')
+        ? await waitNext((fr) => /1 object\(s\)/.test((fr.lines || []).join('\n')) && tuiHas(fr, 'Remote sources have no trash or versions'), 'the counted delete window')
+        : opened;
+      need(!tuiHas(confirm, 'Counting') && /1 object\(s\)/.test((confirm.lines || []).join('\n')) && tuiHas(confirm, 'Remote sources have no trash or versions'), 'the count must replace the counting line with its stats: ' + (confirm.lines || []).join(' / ').slice(0, 300));
       send('\r'); // Enter rides the focused Cancel — honest leg
-      await waitNext((fr) => !tuiHas(fr, 'Delete 1 item?'), 'the dialog closed');
+      await waitNext((fr) => !tuiHas(fr, 'Remote sources have no trash or versions'), 'the dialog closed');
       need(fs.existsSync(path.join(world, 'renamed.txt')), 'Cancel must leave the file on disk');
       send('\x1b[3~');
-      // count-then-act: Delete stays unarmed until the service's count
+      // count-then-act: the verb stays unarmed until the service's count
       // lands (an unarmed press is a no-op — TestDeleteCountThenAct), so
-      // the rig rides the button only once the counted preview shows
-      await waitNext((fr) => (fr.lines || []).some((l) => /1 file, 0 folders/.test(l)), 'the armed delete dialog');
+      // the rig rides the button only once the counted stats show
+      await waitNext((fr) => /1 object\(s\)/.test((fr.lines || []).join('\n')) && !tuiHas(fr, 'Counting'), 'the armed delete window');
       send('\t'); // focus -> Delete
       send('\r');
       const gone = await waitNext((fr) => !tuiHas(fr, 'renamed.txt'), 'the listing without the victim');
-      need(tuiHas(gone, 'deleted'), 'delete must toast success');
+      need(tuiHas(gone, 'Deleted 1 item'), 'delete must toast success: ' + (gone.lines || []).join(' / ').slice(-200));
       need(!fs.existsSync(path.join(world, 'renamed.txt')), 'Delete must remove the file from disk');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'mkdir on disk, rename round-trip with bytes, honest Cancel, real Delete';
@@ -3092,7 +3099,7 @@ async function tuiBattery() {
     });
   });
 
-  await verify({ id: 'TUI-06', area: 'tui', action: 'Marks: Ctrl+click seats multi-selection, Del speaks the count', ds: 'local FS', scenario: 'two synthesized Ctrl+clicks (the SGR modifier bit over pipes) mark two rows, and Del answers "Delete 2 items?" naming both victims — Cancel keeps both files on disk', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-06', area: 'tui', action: 'Marks: Ctrl+click seats multi-selection, Del speaks the count', ds: 'local FS', scenario: 'two synthesized Ctrl+clicks (the SGR modifier bit over pipes) mark two rows, and Del opens the Delete Window for the batch — the headline names the place (lab:), the stats speak the count ("2 object(s)") over the consequence line — Cancel keeps both files on disk', face: 'TUI' }, async () => {
     return tuiDrive(async ({ send, waitNext, waitForExit }) => {
       await seatLegacy(send, waitNext); // the empty session seats on demand
       const boot = await waitNext((fr) => tuiHas(fr, 'beta.bin') && tuiHas(fr, 'gamma.md'), 'the boot listing');
@@ -3102,10 +3109,10 @@ async function tuiBattery() {
       send('\x1b[<16;' + (b.x + 1) + ';' + (b.y + 1) + 'M'); // Ctrl+click marks
       send('\x1b[<16;' + (g.x + 1) + ';' + (g.y + 1) + 'M');
       send('\x1b[3~');
-      const confirm = await waitNext((fr) => tuiHas(fr, 'Delete 2 items?'), 'the two-victim confirm');
-      need(tuiHas(confirm, 'beta.bin') && tuiHas(confirm, 'gamma.md'), 'the confirm must name both victims');
+      const confirm = await waitNext((fr) => /2 object\(s\)/.test((fr.lines || []).join('\n')) && tuiHas(fr, 'Remote sources have no trash or versions'), 'the two-victim window');
+      need(tuiHas(confirm, 'lab:') && !tuiHas(confirm, 'Counting'), 'a batch window names its place and its count: ' + (confirm.lines || []).join(' / ').slice(0, 300));
       send('\r'); // Cancel
-      await waitNext((fr) => !tuiHas(fr, 'Delete 2 items?'), 'the dialog closed');
+      await waitNext((fr) => !tuiHas(fr, 'Remote sources have no trash or versions'), 'the dialog closed');
       need(fs.existsSync(path.join(world, 'beta.bin')) && fs.existsSync(path.join(world, 'gamma.md')), 'Cancel must keep both files on disk');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
       return 'Ctrl+click marks over pipes, the count dialog speaks two, Cancel is honest';
@@ -3870,7 +3877,7 @@ async function tuiBattery() {
     return 'fresh install asks with the desktop\'s terms, Esc inert, I accept records face tui and unlocks, the next boot skips the gate, I decline locks the face with Exit alone and writes nothing, the boot after asks again';
   });
 
-  await verify({ id: 'TUI-20', area: 'tui', action: 'Settings sheet: F12 and :settings, six pages under Alt/Ctrl + Left/Right, the unsaved-changes guard, Save applies the glyph set at once', ds: 'local FS', scenario: 'F12 opens the Settings sheet on Appearance with its title, Cancel and the page-turn hint, Esc closes a clean sheet and :settings opens it again; Alt+Right walks File transfers (the conflict policy), Network (the timeouts), Transfer engine (the multipart knobs), Logging (the log-file rows) and Security (the secure-storage toggle with the honest "OS keyring unavailable" under S3B_NO_KEYRING=1), Ctrl+Right wraps to Appearance, Alt+Left and Ctrl+Left walk back; Tab leaves the Language row for Glyphs (the row above it — TUI-27\'s) and Right on the Glyphs choice stages "ASCII (7-bit)" and the status line swaps the hint for "• unsaved changes", Esc on the dirty sheet asks "Discard unsaved changes?" (one dialog on the frame — the sheet leaves it for the confirm) where Enter rides the focused Cancel and the sheet returns with the draft, and Tab ×3 + Enter (the keys walk the footer to Save) closes the sheet with "✓ Settings saved" on a frame that is now PURE ASCII (folders draw ">", the check "*", the rail badge "#", the dash "-"), tuiprefs.json storing glyphs=ascii, the reopened sheet reading the stored value back clean. The page-fold, the busy rest, the failed store and the security toggle are pinned hermetically by TestSettingsSheetGrammar, TestSettingsSecurityAndLogging and TestSettingsShowsStoredValues', face: 'TUI' }, async () => {
+  await verify({ id: 'TUI-20', area: 'tui', action: 'Settings sheet: F12 and :settings, seven pages under Alt/Ctrl + Left/Right, the unsaved-changes guard, Save applies the glyph set at once and stores the typed-delete switch', ds: 'local FS', scenario: 'F12 opens the Settings sheet on Appearance with its title, Cancel and the page-turn hint, Esc closes a clean sheet and :settings opens it again; Alt+Right walks File transfers (the conflict policy), Network (the timeouts), Transfer engine (the multipart knobs), Deleting (the desktop\'s own page in the terminal: its Require typing "delete" switch resting off over the window\'s law — "Delete window: always used"), Logging (the log-file rows) and Security (the secure-storage toggle with the honest "OS keyring unavailable" under S3B_NO_KEYRING=1), Ctrl+Right wraps to Appearance, Alt+Left and Ctrl+Left walk back; Tab leaves the Language row for Glyphs (the row above it — TUI-27\'s) and Right on the Glyphs choice stages "ASCII (7-bit)" and the status line swaps the hint for "• unsaved changes", Esc on the dirty sheet asks "Discard unsaved changes?" (one dialog on the frame — the sheet leaves it for the confirm) where Enter rides the focused Cancel and the sheet returns with the draft, and Tab ×3 + Enter (the keys walk the footer to Save) closes the sheet with "✓ Settings saved" on a frame that is now PURE ASCII (folders draw ">", the check "*", the rail badge "#", the dash "-"), tuiprefs.json storing glyphs=ascii, the reopened sheet reading the stored value back clean; Alt+Right x4 from there lands on Deleting with the keys on its switch, Space stages it ("[x]", "• unsaved changes"), Tab x4 + Enter saves and tuiprefs.json stores delTyped=true, the reopened sheet reading the switch on and clean. The page-fold, the busy rest, the failed store, the Deleting page and the security toggle are pinned hermetically by TestSettingsSheetGrammar, TestSettingsSecurityAndLogging and TestSettingsShowsStoredValues', face: 'TUI' }, async () => {
     const scfg = path.join(ART, 'tui-settings-config');
     await rm(scfg, { recursive: true, force: true });
     await mkdir(scfg, { recursive: true });
@@ -3894,6 +3901,7 @@ async function tuiBattery() {
         ['File transfers', 'Conflict policy', 'Ask before every transfer'],
         ['Network', 'Listing timeout', 'Compare timeout'],
         ['Transfer engine', 'Multipart part size', 'Parts in flight'],
+        ['Deleting', 'Require typing "delete"', 'always used'],
         ['Logging', 'Save logs to file', 'Log file: levels'],
         ['Security', 'Secure storage (data at rest)', 'OS keyring unavailable'],
       ]) {
@@ -3930,14 +3938,39 @@ async function tuiBattery() {
       need(tuiHas(saved, '* Settings saved') && /(^|\s)> docs(\s|$)/.test(text), 'the saved frame must draw the ASCII glyphs: ' + text.slice(0, 300));
       const prefs = JSON.parse(await readFile(path.join(scfg, 'tuiprefs.json'), 'utf8'));
       need(prefs.glyphs === 'ascii', 'tuiprefs.json must store the glyph set: ' + JSON.stringify(prefs));
+      // A save closes the sheet before its worker writes the file and the
+      // first toast outlives that close. Let the toast expire before the
+      // second save, so a frame carrying the old toast cannot satisfy it.
+      await waitNext((fr) => !tuiHas(fr, 'Settings saved') && tuiHas(fr, 'beta.bin'), 'the first save toast expired', 7000);
       send(':settings\r'); // the sheet reads the stored value back, clean
       const again = await waitNext((fr) => tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'ASCII (7-bit)') && tuiHas(fr, 'turns the pages'), 'the sheet showing the stored glyphs');
       need(!tuiHas(again, 'unsaved changes'), 'a freshly opened sheet is never dirty');
+      send('\x1b[1;3C\x1b[1;3C\x1b[1;3C\x1b[1;3C'); // Alt+Right x4: Appearance -> Deleting, the keys on the page's switch
+      const delPg = await waitNext((fr) => tuiHas(fr, 'Require typing "delete"') && tuiHas(fr, 'always used') && !tuiHas(fr, 'Save logs to file'), 'the Deleting page');
+      need(tuiNameRow(delPg, 'Require typing "delete"').includes('[ ]'), 'the typed-delete switch rests off: ' + tuiNameRow(delPg, 'Require typing "delete"'));
+      send(' '); // Space: the word guards every delete confirmation
+      const staged = await waitNext((fr) => tuiNameRow(fr, 'Require typing "delete"').includes('[x]') && tuiHas(fr, 'unsaved changes'), 'the typed-delete switch staged');
+      send('\t\t\t\t'); // the switch -> the window's info row -> Reset to defaults -> Cancel -> Save
+      await sleep(80);
+      send('\r');
+      const saved2 = await waitNext((fr) => tuiHas(fr, 'Settings saved') && !tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'beta.bin'), 'the switch saved');
+      // The sheet closes before the worker lands: the file, not the frame,
+      // is the store's oracle (a torn read is retried, never accepted).
+      await waitFor(() => {
+        try { return JSON.parse(fs.readFileSync(path.join(scfg, 'tuiprefs.json'), 'utf8')).delTyped === true; } catch { return false; }
+      }, 8000, 'the typed-delete switch stored');
+      const prefs2 = JSON.parse(await readFile(path.join(scfg, 'tuiprefs.json'), 'utf8'));
+      need(prefs2.delTyped === true && prefs2.glyphs === 'ascii', 'tuiprefs.json must store the typed-delete switch beside the glyphs: ' + JSON.stringify(prefs2));
+      send(':settings\r'); // the sheet reads the switch back on, clean
+      await waitNext((fr) => tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'ASCII (7-bit)'), 'the sheet reopened');
+      send('\x1b[1;3C\x1b[1;3C\x1b[1;3C\x1b[1;3C');
+      const onAgain = await waitNext((fr) => tuiNameRow(fr, 'Require typing "delete"').includes('[x]') && tuiHas(fr, 'turns the pages'), 'the sheet showing the stored switch');
+      need(!tuiHas(onAgain, 'unsaved changes'), 'a freshly opened sheet is never dirty');
       send('\x1b');
       await sleep(60);
       await waitNext((fr) => !tuiHas(fr, 'Reset to defaults') && tuiHas(fr, 'beta.bin'), 'the sheet closed');
       await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
-      return 'F12 / :settings open the sheet, Alt and Ctrl + Left/Right turn all six pages both ways with the wrap, the dirty sheet asks and Cancel keeps the draft, Save applies the ASCII glyph set at once and stores it, the sheet reads it back clean';
+      return 'F12 / :settings open the sheet, Alt and Ctrl + Left/Right turn all seven pages both ways with the wrap, the dirty sheet asks and Cancel keeps the draft, Save applies the ASCII glyph set at once and stores it, the Deleting page\'s switch saves to tuiprefs.json, the sheet reads both back clean';
     }, ['tui'], { S3B_CONFIG: scfg });
   });
 
@@ -4335,6 +4368,126 @@ async function tuiBattery() {
     const prefsFi = JSON.parse(await readFile(path.join(langCfg, 'tuiprefs.json'), 'utf8'));
     need(prefsFi.lang === 'fi', 'the choice saved under the override must be stored: ' + JSON.stringify(prefsFi));
     return 'the gate, the face and the Settings sheet answer S3B_TUI_LANG=fi in Finnish with no English leak, the Language row stages English and Save switches the whole face at once and stores lang=en, the stored choice boots English with the override lifted, S3B_TUI_LANG=sv outranks the stored choice at boot while the sheet reads the stored truth, and a choice saved under the standing override seats the session at once (lang=fi stored)';
+
+  });
+  await verify({ id: 'TUI-28', area: 'tui', action: 'Delete Window on a versioned bucket: the three delete types, Shift+Del\'s permanent preset, the keep-current act and the marker act on the wire', ds: 'S3 (MinIO)', scenario: 'a bucket-scoped S3 source seated through the editor over a versioned MinIO bucket holding an object with two versions; Del on it opens the Delete Window with the three delete types — the safe marker type chosen ("(o) Delete (add delete marker)" with its hint), keep-current and permanent unchosen, the stats and the headline s3://bucket/tui/hist.txt, no typed word under the setting\'s default — Esc keeps it; Shift+Del opens the window on the permanent type with its warning ("Destroys every version and delete marker — cannot be undone."), Left chooses keep-current (its own warning in the slot, the permanent radio unchosen), Tab and Tab reach Delete through Cancel WITHOUT re-choosing (the desktop\'s tab law) and Enter fires the keep-current act: "✓ Deleted the history of N item(s) — current versions kept", the row still listed, the CLI re-reading the timeline collapsed to exactly one version and zero markers with the latest bytes intact; Del again with the safe default fires the marker act ("Deleted 1 object(s) — restorable from version history"), the row leaves the listing and the CLI reads a delete marker on top; the plain object beside it is untouched throughout', face: 'TUI' }, async () => {
+    const NAME = 'tui28';
+    // seed: idempotent — TUI-08 usually owns tuis3 and the bucket, a solo
+    // run gets them here; the history is cleared first (a standing marker
+    // or older versions from an earlier run are what the keep-current act
+    // would have to collapse), so the two versions are the whole timeline
+    let r = await cli(['source', 'list'], { cfg, nokeyring: true });
+    if (!r.out.includes('tuis3')) {
+      r = await cli(['source', 'add', 'tuis3', '--type', 's3', '--endpoint', ENDPOINT, '--access-key', KEY, '--secret-key', SECRET, '--bucket', BUCKET], { cfg, nokeyring: true });
+      need(r.code === 0, 'tuis3 add: ' + r.out + r.err);
+      r = await cli(['mb', 's3://' + BUCKET, '--profile', 'tuis3'], { cfg, nokeyring: true });
+      if (r.code !== 0 && !/exist/i.test(r.out + r.err)) need(false, 'mb ' + BUCKET + ': ' + r.out + r.err);
+      const storePath = path.join(cfg, 'profiles.json');
+      const store = JSON.parse(await readFile(storePath, 'utf8'));
+      delete store.sources.find((x) => x.name === 'tuis3').bucket; // ids are generated — key on the name
+      await writeFile(storePath, JSON.stringify(store, null, 2));
+    }
+    // the bucket's versioning: CLI-S3-02 owns it in a full run — a solo
+    // --only tui run turns it on here, before the history is written
+    r = await cli(['bucket', 'versioning', `s3://${BUCKET}`, 'on', '--profile', 'tuis3'], { cfg, nokeyring: true });
+    need(r.code === 0 && /versioning enabled/.test(r.out), 'versioning on: ' + r.out + r.err);
+    const HIST = `s3://${BUCKET}/tui/hist.txt`;
+    const PLAIN = `s3://${BUCKET}/tui/plain.txt`;
+    await cli(['versions', 'rm', HIST, '--all', '--profile', 'tuis3'], { cfg, nokeyring: true }); // nothing to remove on a fresh bucket
+    const seeds = [['tui28-v1.txt', 'history one', HIST], ['tui28-v2.txt', 'history two', HIST], ['tui28-plain.txt', 'plain tui28', PLAIN], ['tui28-seed.txt', 'seed tui28', `s3://${BUCKET}/tui/seed.txt`]];
+    for (const [f, body, k] of seeds) {
+      const local = path.join(ART, f);
+      await writeFile(local, body);
+      r = await cli(['cp', local, k, '--profile', 'tuis3', '--force'], { cfg, nokeyring: true, timeout: 60000 });
+      need(r.code === 0, 'seed cp ' + k + ': ' + r.out + r.err);
+    }
+    const versions = async (k) => {
+      const out = (await cli(['versions', 'ls', k, '--profile', 'tuis3', '--json'], { cfg, nokeyring: true })).out;
+      return { versions: countLines(out, '"versionId"'), markers: countLines(out, '"isDeleteMarker": true'), out };
+    };
+    const seeded = await versions(HIST);
+    need(seeded.versions === 2 && seeded.markers === 0, 'the seeded history must hold exactly two versions and no marker: ' + seeded.out);
+    return tuiDrive(async ({ send, waitNext, waitForExit }) => {
+      await seatLegacy(send, waitNext); // the empty session seats on demand
+      await waitNext((fr) => tuiHas(fr, 'beta.bin'), 'the boot listing');
+      // the editor's S3 page by keyboard (TUI-22's grammar), the bucket
+      // seated from the account's list
+      send(':source-new\r');
+      await waitNext((fr) => tuiHas(fr, 'Add data source') && tuiHas(fr, 'Amazon S3 / S3-compatible'), 'the source editor');
+      send(NAME);
+      await waitNext((fr) => tuiNameRow(fr, 'Name').includes(NAME), 'the typed name');
+      send('\t\t'); // Name -> Type -> Bucket
+      await sleep(60);
+      send('\t'); // Bucket -> Endpoint URL
+      await sleep(60);
+      send(ENDPOINT + '\t'); // -> Region
+      send('us-east-1\t'); // -> Access key ID
+      send(KEY + '\t'); // -> Secret access key
+      await waitNext((fr) => tuiHas(fr, ENDPOINT) && tuiHas(fr, KEY), 'the typed connection');
+      send(SECRET + '\t'); // -> Session token (the secret is masked on the frame)
+      await sleep(60);
+      send('\t'); // -> Path-style addressing
+      await sleep(60);
+      send(' '); // Space flips it on
+      const flipped = await waitNext((fr) => tuiNameRow(fr, 'Path-style addressing').includes('[x]'), 'the path-style toggle on');
+      send('\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A\x1b[A'); // Up x6: back to Bucket
+      await sleep(60);
+      send('\x1b[B'); // Down on the empty Bucket dials the account's bucket list
+      await waitNext((fr) => (fr.lines || []).some((l) => /\d+ buckets? visible/.test(l)), 'the account\'s bucket list', 20000);
+      send(BUCKET);
+      await sleep(120);
+      send('\r'); // Enter seats the first match and closes the list
+      const picked = await waitNext((fr) => (fr.lines || []).filter((l) => l.includes(BUCKET)).length === 1 && tuiNameRow(fr, 'Bucket').includes(BUCKET), 'the bucket seated from the list');
+      need(tuiBtn(picked, send, 'Save'), 'the Save button must be on the frame'); // the press saves
+      const saved = await waitNext((fr) => tuiHas(fr, 'Source saved') && !tuiHas(fr, 'Add data source') && (fr.lines[0] || '').includes(NAME) && (fr.lines || []).some((l) => /▸ tui( |$)/.test(l)), 'the saved S3 source seated with its listing', 20000);
+      need(saved.w === 100 && saved.h === 24, 'geometry ' + saved.w + 'x' + saved.h + ' != 100x24');
+      send('\r'); // Enter on the tui folder (row 0): hist.txt, plain.txt, seed.txt
+      await waitNext((fr) => tuiHas(fr, 'hist.txt') && tuiHas(fr, 'plain.txt') && tuiHas(fr, 'seed.txt') && !tuiHas(fr, 'beta.bin'), 'the folder listing', 20000);
+
+      // Del: the three delete types, the safe one chosen, no typed word
+      send('\x1b[3~');
+      const win = await waitNext((fr) => tuiHas(fr, 'Delete type:') && /1 object\(s\)/.test((fr.lines || []).join('\n')), 'the versioned delete window', 20000);
+      for (const want of ['(o) Delete (add delete marker)', '( ) Delete all except current version', '( ) Delete permanently (all versions)', 'Safe: objects stay in version history and can be restored', HIST]) {
+        need(tuiHas(win, want), 'the window must carry ' + JSON.stringify(want) + ': ' + (win.lines || []).join(' / ').slice(0, 500));
+      }
+      need(!tuiHas(win, 'Type "delete"') && !tuiHas(win, 'undone.') && tuiFooter(win, ['Cancel', 'Delete']), 'the plain window under the setting\'s default carries no typed word and no warning in the slot (the three radio hints only): ' + (win.lines || []).join(' / ').slice(0, 500));
+      send('\x1b'); // Esc keeps
+      await waitNext((fr) => !tuiHas(fr, 'Delete type:') && tuiHas(fr, 'hist.txt'), 'the window closed by Esc');
+
+      // Shift+Del: the permanent preset; Left chooses keep-current; the
+      // ring reaches Delete without re-choosing; Enter fires it
+      send('\x1b[3;2~');
+      const perm = await waitNext((fr) => tuiHas(fr, '(o) Delete permanently (all versions)') && tuiHas(fr, 'Destroys every version and delete marker — cannot be undone.'), 'the permanent preset with its note in the slot', 20000);
+      need(!tuiHas(perm, '(o) Delete (add delete marker)'), 'the preset chooses the permanent type alone: ' + (perm.lines || []).join(' / ').slice(0, 500));
+      send('\x1b[D'); // Left: keep-current
+      const keep = await waitNext((fr) => tuiHas(fr, '(o) Delete all except current version') && tuiHas(fr, 'current versions stay.'), 'keep-current chosen with its note in the slot');
+      need(!tuiHas(keep, '(o) Delete permanently') && !tuiHas(keep, 'undone.'), 'one type is chosen at a time, its own note in the slot: ' + (keep.lines || []).join(' / ').slice(0, 500));
+      send('\t'); // the radio group is ONE stop: Tab -> Cancel
+      await sleep(60);
+      send('\t\r'); // Cancel -> Delete, Enter fires keep-current (the choice kept through the ring)
+      const kept = await waitNext((fr) => /Deleted the history of \d+ item\(s\) — current versions kept/.test((fr.lines || []).join('\n')) && tuiHas(fr, 'hist.txt') && !tuiHas(fr, 'Delete type:'), 'the keep-current verdict with the row still listed', 30000);
+      need(kept.lines.some((l) => l.includes('✓') && l.includes('current versions kept')), 'the verdict must be a success toast: ' + (kept.lines || []).join(' / ').slice(-200));
+      let tl = await versions(HIST);
+      need(tl.versions === 1 && tl.markers === 0, 'keep-current must collapse the timeline to exactly one version and no marker, got ' + tl.versions + '/' + tl.markers + ': ' + tl.out);
+      r = await cli(['cat', HIST, '--profile', 'tuis3'], { cfg, nokeyring: true });
+      need(r.code === 0 && r.out.trim() === 'history two', 'the current version must survive byte-identical: ' + JSON.stringify(r.out));
+
+      // Del with the safe default: the marker act — the row leaves the
+      // listing, the history stays
+      send('\x1b[3~');
+      const again = await waitNext((fr) => tuiHas(fr, '(o) Delete (add delete marker)') && /1 object\(s\)/.test((fr.lines || []).join('\n')), 'the window again');
+      send('\t'); // the group -> Cancel
+      await sleep(60);
+      send('\t\r'); // Cancel -> Delete, Enter
+      const marked = await waitNext((fr) => !tuiHas(fr, 'hist.txt') && tuiHas(fr, 'plain.txt') && !tuiHas(fr, 'Delete type:'), 'the listing without the victim', 30000);
+      need(tuiHas(marked, 'Deleted 1 object(s) — restorable from version history'), 'the marker act must toast the restorable verdict: ' + (marked.lines || []).join(' / ').slice(-200));
+      tl = await versions(HIST);
+      need(tl.markers === 1 && tl.versions - tl.markers === 1, 'the marker act must leave a marker on top of the live version (a marker entry carries a versionId too), got ' + tl.versions + '/' + tl.markers + ': ' + tl.out);
+      r = await cli(['cat', PLAIN, '--profile', 'tuis3'], { cfg, nokeyring: true });
+      need(r.code === 0 && r.out.trim() === 'plain tui28', 'the plain object must be untouched: ' + JSON.stringify(r.out));
+      await quitGuarded(send, waitNext, waitForExit); // the exit guard asks: Tab + Enter
+      return 'Del opens the three types on the safe one with no typed word, Esc keeps, Shift+Del opens on permanent with its warning, Left chooses keep-current, the ring reaches Delete without re-choosing, the keep-current act collapses the timeline to the latest version byte-identical, the marker act leaves a restorable marker on top, the plain object untouched';
+    });
   });
 
 }

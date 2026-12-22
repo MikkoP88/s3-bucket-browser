@@ -22,8 +22,8 @@ import (
 // on-disk consequences and round-trips the service the moment it is
 // flipped. The engine tuning and the log-file preference are the
 // service's own stores (appsettings.json, logsettings.json); the
-// language, the conflict preset and the glyph set are the terminal
-// face's (tuiprefs.json).
+// language, the conflict preset, the glyph set and the typed-delete
+// switch are the terminal face's (tuiprefs.json).
 
 // The desktop's TUNE_STEPS (frontend/js/settings.js), in its order: 0 is
 // the default or auto entry (the caller's auto word stands in); every
@@ -172,6 +172,7 @@ func (b *Browser) openSettings(ld settingsLoad) {
 		{label: i18n.T("settings.transfers"), build: (*settingsDlg).pageTransfers},
 		{label: i18n.T("settings.network"), build: (*settingsDlg).pageNetwork},
 		{label: i18n.T("settings.engineSection"), build: (*settingsDlg).pageEngine},
+		{label: i18n.T("settings.delSection"), build: (*settingsDlg).pageDeleting},
 		{label: i18n.T("settings.logging"), build: (*settingsDlg).pageLogging},
 		{label: i18n.T("settings.secSection"), build: (*settingsDlg).pageSecurity},
 	}
@@ -426,6 +427,21 @@ func (st *settingsDlg) pageLogging() []*Field {
 	return []*Field{fdM, fdD, fdLv, fdSc, fdSrc}
 }
 
+// pageDeleting seats the desktop's Deleting page. Of its three switches the
+// terminal face carries the one the Delete Window can honor — the typed
+// word on every delete confirmation — and says where the other two are:
+// the window is this face's only delete dialog (there is no "always use
+// the window" to turn off) and nothing deletes without it (no "delete
+// without prompting" — the charter's call, a documented divergence).
+func (st *settingsDlg) pageDeleting() []*Field {
+	fd := st.form.Toggle(i18n.T("settings.delTypeConfirm"), st.draft.prefs.DelTyped)
+	fd.Hint = i18n.T("tui.settings.typeHint")
+	st.keys[fd] = "delTyped"
+	win := st.form.Info(i18n.T("tui.settings.deleteWindow"), i18n.T("tui.settings.deleteAlways"))
+	win.Hint = i18n.T("tui.settings.deleteHint")
+	return []*Field{fd, win}
+}
+
 func (st *settingsDlg) pageSecurity() []*Field {
 	fdS := st.form.Toggle(i18n.T("settings.secure"), st.sec.Enabled)
 	// the requirement leads: a screen narrower than the sheet cuts the tail
@@ -515,6 +531,8 @@ func (st *settingsDlg) fold() settingsSnap {
 			if fd.Choice >= 1 && fd.Choice <= 2 {
 				d.prefs.Glyphs = []string{"", appsettings.TUIGlyphsUTF8, appsettings.TUIGlyphsASCII}[fd.Choice]
 			}
+		case "delTyped":
+			d.prefs.DelTyped = fd.On
 		case "listTimeout":
 			d.tun.ListingTimeoutMS = st.step(fd)
 		case "compareTimeout":

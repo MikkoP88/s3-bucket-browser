@@ -30,7 +30,8 @@ operator needs to trust what the terminal shows.
 | add a data source | `a` on the source rail, or `:source-new` — the desktop's source editor: every engine, Test and Pick over the typed connection, Save seats it (§3) |
 | seat the CLI-era store's sources | `:import-legacy` — reads `profiles.json`, seats every source for this session and tells you so; save them to a profile file to keep them |
 | keep the sources | `:profile-new` / `:profile-open` / `:profile-save-as` — an encrypted `.s3bprofile` container; `Ctrl+S` saves, the header shows the session marker (§3) |
-| settings | `F12` or `:settings` — the language, glyphs, the conflict policy, the network timeouts, the transfer engine, the log file, secure storage (§3) |
+| settings | `F12` or `:settings` — the language, glyphs, the conflict policy, the network timeouts, the transfer engine, the delete confirmations, the log file, secure storage (§3) |
+| delete safely | `Del` opens the Delete Window — the service counts first and *Cancel* is the default; a versioned bucket offers the three delete types (the safe marker first), more than 50 objects or the *Require typing "delete"* switch demands the typed word, `Shift+Del` opens on the permanent type (§3) |
 | speak your language | Settings → Appearance → **Language**: Auto follows the locale (`LC_ALL` / `LC_MESSAGES` / `LANG`, then the Windows UI language); `S3B_TUI_LANG=fi` overrides at boot; a saved choice seats the whole face at once (§3) |
 | about | `:about` (the product, the license, the third-party inventory) and `:license` (the license page with the recorded acceptance) |
 | learn the keys | `F1` — the Help sheet's *Keys* page (the key map, every key the face answers); `:help` opens its *Commands* page |
@@ -279,6 +280,7 @@ the desktop face's key where the two faces answer different keys.
 | `d` / `Ctrl+D` | Download the marked rows (the selected one otherwise) |  |
 | `F7` | New folder — a terminal cannot tell Ctrl+Shift+N from Ctrl+N | Ctrl+Shift+N |
 | `Del` | Delete the marked rows (the Delete Window counts first) |  |
+| `Shift+Del` | Delete the marked rows permanently — every version and delete marker (the Delete Window opens on the permanent type) — a bucket without version history answers with the plain delete |  |
 | `F2` | Rename |  |
 
 ### View
@@ -425,9 +427,111 @@ accelerator is read back from the same table.
 
 Every write verb asks first with the selection named and the object
 and folder counts the service counted — never a number the face
-guessed. Delete refuses while its count is still running and refuses
-the unarmed press; `Esc` on the count cancels the delete before it
-starts.
+guessed. Delete is the desktop's Delete Window — next.
+
+**The context menu.** A right click on a row, `m` or `F10` opens the
+listing's menu — the desktop's object menu in the terminal's grammar:
+every entry is the face's own verb with its key named beside it, read
+off the key map (the menu and the F1 sheet cannot drift), and the write
+entries rest on a read-only source: *Open*, *Properties*, *Rename…*,
+*Delete…*, *Download…*, *Copy*, *Copy URL*, *Paste here*, *Upload…*,
+*New folder…*, *Refresh*. By keyboard the menu opens on the selected
+row. On the bucket list it is the desktop's bucket-row menu — *Open*,
+*Delete bucket…*, *Refresh* — never an object's verbs under a
+bucket's name. A panel row's menu carries the panel's own verbs (the
+transfers panel: pause / resume, cancel, retry, clear finished; the
+tasks panel: cancel, clear finished), and the rail's menu is the
+sources'. `Esc` closes a menu without running anything; a pick runs
+its verb through the same road the key takes.
+
+**The Delete Window.** `Del`, `:rm` and the context menu's *Delete* open
+the desktop's own delete window (`dialogs.js`'s `deleteWindow`) in the
+terminal's grammar, on the service's **count-then-act** contract: the
+window opens **at once** with *Cancel* focused while the service counts
+off-loop — the frame says *Counting…* where the stats will land — and
+the verb's button stays **unarmed** until the count lands (a press
+before it is a no-op). `Esc`, *Cancel* or `Enter` on the focused
+*Cancel* while counting closes the window and cancels the delete before
+it starts — the count keeps flying and lands nowhere. The landed facts
+grow the window in place:
+
+- the **headline** is the victim: one row by its address
+  (`s3://bucket/key`, `lab:/docs/a.txt`), a batch by its place
+  (`NAME://bucket/prefix`; a remote engine's `NAME:prefix`, its root
+  `lab:`);
+- the **stats** are the service's counts in the desktop's order —
+  objects, folders when there are any, bytes when there are any — and
+  where folders stand in the selection the **walk total behind them**
+  ("1 folder(s) · 51 object(s) in all · 2.1 KB"): the typed escalation
+  must read as the count that caused it, never as "1 folder". A remote
+  preview that could not walk some paths says how many ("2 object(s) ·
+  1 unreadable");
+- on a **versioned bucket** the three delete types the desktop offers,
+  as a radio group with their hints, the safe one chosen first — *Delete
+  (add delete marker)* ("Safe: objects stay in version history and can be
+  restored"), *Delete all except current version*, *Delete permanently
+  (all versions)*. A source with no history offers none and the amber
+  consequence line says the truth it can vouch for — an unversioned
+  bucket's "This source has no version history — deletion is final.", a
+  local folder's or a remote engine's "Remote sources have no trash or
+  versions — this cannot be undone." A bucket whose versioning the
+  service could not read is read as having none (overstated never
+  understated — the desktop's own conservative read);
+- the **warn slot** under the radios carries the chosen type's own note
+  (*Destroys every version and delete marker — cannot be undone.* /
+  *Deletes all noncurrent versions and delete markers; current versions
+  stay.*) and reserves the tallest note's rows, so choosing a type
+  never moves the window; nothing for the safe type (its hint already
+  says it);
+- the **typed partition** — *Type "delete" to confirm:* — when the
+  desktop's rules arm it: the Settings *Deleting* page's *Require typing
+  "delete"* switch is on, the count crossed the force threshold (**more
+  than 50 objects** — the desktop's L2 escalation, which the terminal
+  keeps as a typed word whatever the switch says), or the verb names its
+  own word (the bucket's name). The input's placeholder is the word;
+  the verb's button arms only on a whole match (trimmed), and **Enter in
+  the input submits when armed**.
+
+`Shift+Del` is the desktop's preset: the window opens on *Delete
+permanently (all versions)* where the bucket offers it — its note in the
+slot, the word still owed by the same rules. **The ring is the HTML
+radio group's law:** the group is **one tab stop** — Tab lands on the
+*chosen* radio and leaves without changing it, so keep-current is
+reachable by keyboard (`←` / `→` or `↑` / `↓` choose among the types,
+Enter on a radio fires nothing); the order is the group → the typed
+input, when there is one → *Cancel* → the verb's button → back, and
+Backtab walks it backwards. With the keys on the buttons, typing routes
+into the input. The landed count seats the keys where the desktop
+focuses them — the typed input, else the chosen radio — but only for a
+user who has not moved off *Cancel* meanwhile. The content folds under
+the arrows and the wheel when the rows outnumber the box, the focused
+stop kept whole (a radio travels with its hint). A count that fails
+shows the service's error in place of the stats and leaves the verb
+unarmed.
+
+The confirmed window **is the force contract**: a destructive type or
+an escalated count carries force to the service, which re-counts at act
+time behind the same gate — an act whose fresh count crossed the
+threshold without force is refused there, by name (the execute-time
+gate). The act runs off-loop and lands its verdict the desktop's
+`reportDeleteResult` way: a clean one its own line (*✓ Deleted 1
+object(s)* — on a versioned bucket *… — restorable from version
+history*; keep-current *Deleted the history of N item(s) — current
+versions kept*; permanent *Destroyed N version(s)/marker(s)
+permanently*), a partial one the count and the first errors, a failure a
+warning — and a fresh listing either way.
+
+**The bucket ladder.** `Del` on a marked bucket of the bucket list is
+the desktop's *Delete bucket*: the service counts the bucket (objects;
+versions and markers on a versioned one — never bytes), the window
+names it and the consequence ("Removes the bucket AND all of its
+contents — permanently." / "The bucket is empty; only the bucket itself
+is removed.") and demands **the bucket's own name** as the typed word
+whatever the setting says. The act empties and removes the bucket, and
+a bucket-scoped source of that bucket leaves the rail with it (its root
+is gone) — the seat re-homes to the nearest live source and the list
+shows the bucket gone. A read-only source refuses the verb by name
+before anything is asked.
 
 **The exit guard.** `q`, `Ctrl+Q` and `:q` are one road: the service's
 exit ladder answers first (`ExitBusyReason` — an instant read of the
@@ -642,7 +746,7 @@ desktop's session marker: `profile: NAME ●` for an open container (●
 = unsaved changes) or `● N unsaved sources` for session-only sources.
 
 **Settings.** `F12` or `:settings` opens the desktop's Settings sheet
-as six pages behind a tab strip — **Alt or Ctrl + Left/Right** turn the
+as seven pages behind a tab strip — **Alt or Ctrl + Left/Right** turn the
 pages (wrapping), a click on a tab names it:
 
 | Page | Carries |
@@ -651,6 +755,7 @@ pages (wrapping), a click on a tab names it:
 | File transfers | Conflict policy: Ask before every transfer / Overwrite / Skip existing / Rename (keep both) — read at gesture time; a preset never asks and never pre-checks |
 | Network | Listing timeout, Compare timeout, S3 retry attempts |
 | Transfer engine | Multipart part size, Parts in flight, Stall threshold — the desktop's steps; an off-step stored value is shown as itself, never rounded to a step |
+| Deleting | *Require typing "delete"* — the typed word on every delete confirmation (the face's store, `tuiprefs.json`); the desktop's other two switches are this face's laws, said as an info row: the Delete window is *always used* and nothing deletes without it |
 | Logging | Save logs to file (off / app folder / custom), the custom folder, and the levels / areas / sources filters — they gate the file, never the drawer |
 | Security | Secure storage (data at rest), the secret store, the editor workspace and the transfer spool |
 
@@ -685,14 +790,16 @@ sheet, the source editor, the profile file, the Settings sheet — are
 hand-written in all fifteen languages (placeholders and the Slavic
 paucal forms checked; no dead key; no key the desktop already has).
 The face's English is therefore the desktop's own wording for every
-shared string (*File transfers*, *Running tasks*, *Delete 2 items?*,
-*pasted 1 item*, *N buckets visible* …). Service-side texts — `pkg/api`'s
+shared string (*File transfers*, *Running tasks*, *Delete type:*, *Type
+"delete" to confirm:*, *pasted 1 item*, *N buckets visible* …).
+Service-side texts — `pkg/api`'s
 errors, the exit guard's reason, a transfer's error — are English in
 both faces; they reach the frame as the service wrote them.
 
 The engine and log-file preferences are the service's own stores
-(`appsettings.json`, `logsettings.json`); the language, the glyph set
-and the conflict preset are the face's (`tuiprefs.json`). **Nothing
+(`appsettings.json`, `logsettings.json`); the language, the glyph set,
+the conflict preset and the typed-delete switch are the face's
+(`tuiprefs.json`). **Nothing
 applies
 until Save**, and the stores land only when they changed. *Reset
 to defaults* stages the defaults into the draft ("defaults staged —
@@ -743,7 +850,15 @@ each named): native file pickers are path combos; links are Copy URL;
 `F12` is not delivered by every terminal, so `:settings` is the second
 road; the Settings sheet carries the categories the face has a real
 seat for — the desktop's theme, auto-refresh, refresh-on-focus and
-panes rows are not on it yet (they land with the parity waves). One
+panes rows are not on it yet (they land with the parity waves). The
+Delete Window keeps the desktop's template and parts with it in three
+deliberate places, each toward the safer side: a count above the force
+threshold demands the **typed word** whatever the switch says (the
+desktop's L2 is a force flag on the act, not a typed prompt); the stats
+row carries the **walk total** behind folder rows (the desktop counts
+the rows it shows); and the desktop's *Deleting* page keeps one switch
+here — the face has no "always use the Delete window" to turn off and
+no "delete without prompting" at all (the charter's call). One
 divergence runs the other way: the terminal face translates the
 source editor's every label (*Add data source*, *Access key ID*,
 *Path-style addressing*, *Read-only* …), which the desktop still shows
@@ -764,6 +879,29 @@ runs all three:
   the stale-seq guard, filter and sort, verbs with honest cancels, the
   count-then-act delete ladder against a fake S3 with the wire's own
   `?delete` bodies as the oracle, the conflict dialog's button order);
+  `delete_test.go` pins the Delete Window over the hermetic S3 —
+  `internal/apitest`'s fake grown the versioning wire for it
+  (`SetVersioning`, versions and markers, `?versions` listings, the
+  per-version GET and DELETE, `BucketNotEmpty` on a non-empty bucket,
+  pinned by `TestVersioningWire`) — on the production wiring: the
+  window's frame (the headline, the stats, the three types with their
+  hints and the chosen one's note in the slot, the typed partition by
+  the setting, by the escalation and by the verb), count-then-act (the
+  button unarmed until the count lands, the honest Cancel, Esc on the
+  count, a failed count's error line in place of the stats), Shift+Del's
+  permanent preset, the three acts with the wire's own bodies as the
+  oracle (a marker on top with the bytes intact, keep-current collapsing
+  the timeline to the current version, permanent destroying every
+  version and marker), the execute-time gate (a stale count refused by
+  the service, by name), the read-only refusal, the context menu's verb,
+  the ring law (the group one tab stop, the arrows choosing, Enter on a
+  radio firing nothing, the input's Enter submitting armed, Backtab off
+  the input seating the verb's button), the fold keeping the focused
+  stop whole, and the bucket ladder over a **parked wire** — the count
+  request held while the window is open, typing landing before the
+  count, the landed count seating the typed input, the word arming the
+  button, the act removing the bucket and a source scoped to it leaving
+  the rail;
   `safety_test.go` pins the safety core, one twin per guard — the exit
   guard on a real job in flight (every quit key asks, *Cancel* is the
   default, Esc keeps the session and the job, *Exit anyway* quits and
@@ -796,7 +934,9 @@ runs all three:
   keeping the draft, Reset staging the defaults, the glyph set and the
   conflict preset following the stored truth at once — the listing
   recomposing pure ASCII with its marks intact —, the boot seating a
-  stored glyph set, the stored values shown back, the security flip's
+  stored glyph set, the stored values shown back on every page, the
+  Deleting page's switch resting off under its hint and staged by
+  Space, the security flip's
   round trip and its keyring-less rest, the log page's custom folder,
   every hint wrapped whole on every page — the nothing-cut law scoped to
   the sheet's own words, since a value cell shows a window of a path the
@@ -847,9 +987,12 @@ runs all three:
   glyph mapper carrying the dictionary's punctuation at the
   translation); `layout_test.go` pins the nothing-cut law in every
   language (`TestEveryLanguageLaysOut`: every window the face opens —
-  the face itself, the six Settings pages and their confirm, every
+  the face itself, the seven Settings pages and their confirm, every
   source-editor type page, the gate, the declined card, the About
-  window, the guards, the classic conflict — rendered in all fifteen at
+  window, the guards, the classic conflict, the Delete Window's ten
+  states (plain, typed, remote, the three versioned types, the
+  escalated count, the bucket, counting, a failed count) — rendered in
+  all fifteen at
   100×24 and at 80×24, its box whole, every button on the footer, every
   label whole, every hint on the sheet row for row, no truncation
   marker inside); `screen_test.go`'s
@@ -876,7 +1019,7 @@ runs all three:
   (`tuiprefs_test.go`: defaults when missing, the round trip, a torn
   file falling back, every field vetted, the conflict policy answering
   only real presets).
-- **The black-box TUI battery** (`TUI-01…27`, `scripts/verify.mjs`)
+- **The black-box TUI battery** (`TUI-01…28`, `scripts/verify.mjs`)
   drives the real headless binary over pipes with `S3B_TUI_FRAMES` as
   the frame oracle, against live engines — recorded in
   [`VERIFICATION.md`](VERIFICATION.md). The rig boots every row in
@@ -884,15 +1027,17 @@ runs all three:
   `tuiDrive` default a row may override with another language or lift
   with an empty value), so a frame oracle is the dictionary's English
   text — for every shared string the desktop's own wording (*File
-  transfers*, *Running tasks*, *Delete 2 items?*, *N buckets visible*).
+  transfers*, *Running tasks*, *Delete type:*, *N buckets visible*).
   The face boots from an empty
   session like the desktop, so every row that expects the store's world
   starts with `:import-legacy` (the rig's `seatLegacy`), and every row
   that is not about the gate seats an acceptance first (the rig's
   `licenseAccepted`); a row that bursts keys at the face waits for the
   frame that shows the face is ready for them (a fast listing shares
-  the verdict's own flush, and the delete button is unarmed until the
-  count lands). Every quit is the exit guard's (`quitGuarded`: `:q` →
+  the verdict's own flush, and the Delete Window's verb is unarmed until
+  the count lands — its rows wait for the counted stats, never for a
+  frame that merely shows the window). Every quit is the exit guard's
+  (`quitGuarded`: `:q` →
   the dialog → Tab → Enter), because a row's session sources are
   unsaved by construction; the guard's own grammar is walked on a real
   job by its hermetic twin and in the battery's `TUI-15…18` (the guard
@@ -901,9 +1046,10 @@ runs all three:
   live upload). `TUI-19…24` walk this family live: the gate's terms and
   both answers on fresh installs (the record on disk, the next boot
   skipping the gate, decline writing nothing), the Settings sheet end
-  to end (the six pages under Alt / Ctrl + the arrows, the dirty
+  to end (the seven pages under Alt / Ctrl + the arrows, the dirty
   confirm, Save's frame turning pure ASCII with `tuiprefs.json` storing
-  it, the sheet reading it back clean), the source editor on a local
+  it, the sheet reading it back clean, the Deleting page's switch staged
+  by Space and stored beside the glyphs), the source editor on a local
   folder and against MinIO (the bucket picker listing the account, Test
   dialing the typed bucket, Save seating a bucket-scoped source,
   `:copy-url` presigning the selected row), the profile file over
@@ -930,7 +1076,24 @@ runs all three:
   from the stored choice; a boot under `S3B_TUI_LANG=sv` answers the
   override over the stored choice while the sheet's row still reads the
   stored *English* — and a choice saved under that standing override
-  seats the session anyway (Suomi, stored). The oracles are the
+  seats the session anyway (Suomi, stored). `TUI-28` walks the Delete
+  Window on a versioned bucket against MinIO — the row turns the
+  bucket's versioning on itself and seeds an object with two versions
+  (`versions rm --all` first, so a re-run starts from a clean timeline):
+  a bucket-scoped source seated through the editor, `Del` on the
+  versioned object opening the three types on the safe one with no
+  typed word, Esc keeping it, `Shift+Del` opening on the permanent type
+  with its note in the slot, Left choosing keep-current, Tab and Tab
+  reaching the verb through Cancel without re-choosing and Enter firing
+  the keep-current act — the timeline re-read collapsed to exactly one
+  version and zero markers, the latest bytes intact —, and `Del` again
+  with the safe default firing the marker act (the row leaving the
+  listing, a marker on top of the live version, the plain object beside
+  it untouched). `TUI-04` and `TUI-06` are re-pinned on the window's
+  frame: the victim's headline with *Counting…* under Cancel, the stats
+  growing in place over the no-history consequence line, Enter on
+  Cancel keeping the file, and the batch window naming its place and
+  its count. The oracles are the
   dictionaries' own words; a substring oracle names its word with its
   own air (*Objekt* is inside the Finnish *Objektit*). A
   modal blanks the frame except its own box, so a row's oracle for a
